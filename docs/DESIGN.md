@@ -126,6 +126,8 @@ Signatures are HMAC-SHA256 over the timestamp and the body's hash, and requests 
 
 **Reference lines** can be switched on, at 5 and 10 dB above the background: BS 4142's benchmarks for adverse and significant adverse impact. They are labelled as a guide, as BS 4142 assesses A-weighted levels with tonal penalties. Everyday sounds such as a library or a motorway are deliberately not shown: their familiar figures are absolute dB(A), and these readings are relative and unweighted, so placing them would be invented. Revisit this only once `spl_offset_db` is measured, and even then with the weighting difference stated.
 
+**A tone penalty** can be chosen beside them: none, +2 dB or +4 dB, BS 4142's subjective penalties for a just perceptible and a clearly perceptible tone (it also has +6 dB for highly perceptible, left out as the hum isn't expected to reach it). The penalty is added to the hum's level in blocks where the source was running against a background, drawn as a dashed line with a faint band down to the hum, so the rating level can be read against the reference lines. The averages, the latest gap and the pointer readout give the penalised figure too. Nothing decides the penalty from the data: whether a tone is perceptible is judged by listening, so the page leaves the choice to the reader.
+
 **The hiss** gets its own line under the readout while it's pulsing, giving the rate. `hiss_label` in `site.json` names it.
 
 **Headlines** say only what's known. A fault or a stale reading hides the figures and states that it says nothing about the source.

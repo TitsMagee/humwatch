@@ -6,7 +6,7 @@ import { beatPairs, envelope, wobbleSentence } from "../public/assets/wobble.js"
 import { humOnlyLevels, mixLevels, toneAmplitudes, tonesExplainLevel } from "../public/assets/audio.js";
 import {
   aboveByPart, backgroundAt, backgroundNote, chartPoints, currentRun, duration, figures, hasBackground, hasReadings, isNight, liveAbove, withRecent, hissNote,
-  longestRun, readoutLabel, readoutValue, REFERENCE_LEVELS, runningShare, signedDb, status, strongestTone,
+  longestRun, penaltyNote, ratedLevel, readoutLabel, readoutValue, REFERENCE_LEVELS, runningShare, TONE_PENALTIES, signedDb, status, strongestTone,
 } from "../public/assets/format.js";
 
 const NOW = 1800000000;
@@ -363,6 +363,22 @@ test("the background note says where each level came from", () => {
 test("reference lines are the BS 4142 benchmarks, highest last, each with a short label", () => {
   assert.deepEqual(REFERENCE_LEVELS.map((level) => level.db), [5, 10]);
   for (const level of REFERENCE_LEVELS) assert.ok(level.short.length < level.label.length);
+});
+
+test("tone penalties are BS 4142's just and clearly perceptible steps", () => {
+  assert.deepEqual(TONE_PENALTIES.map((option) => option.db), [0, 2, 4]);
+  assert.equal(penaltyNote(0), null);
+  assert.match(penaltyNote(2), /\+2 dB.*just perceptible/);
+  assert.match(penaltyNote(4), /\+4 dB.*clearly perceptible/);
+});
+
+test("the tone penalty is added only while running against a background", () => {
+  const background = { db: -58, part: "day" };
+  assert.equal(ratedLevel({ db: -50, on: 1, background }, 4), -46);
+  assert.equal(ratedLevel({ db: -50, on: 1, background }, 0), null);
+  assert.equal(ratedLevel({ db: -50, on: 0, background }, 2), null);
+  assert.equal(ratedLevel({ db: -50, on: 1, background: null }, 2), null);
+  assert.equal(ratedLevel({ db: null, on: 1, background }, 2), null);
 });
 
 test("live minutes bring the chart up to date by the rollup's rule", () => {

@@ -3,7 +3,7 @@ import { beatPairs, envelope, wobbleSentence } from "./wobble.js";
 import {
   aboveByPart, averageExcess, backgroundNote, capitalise, chartPoints, currentRun, dateOnly, dateTime, duration, figures,
   hasBackground, hasReadings, isNight, liveAbove, longestRun, loudestExcess, readoutLabel, readoutNote, readoutValue, REFERENCE_LEVELS,
-  REFERENCE_NOTE, runClock,
+  penaltyNote, ratedLevel, REFERENCE_NOTE, runClock, TONE_PENALTIES,
   runningShare, signedDb, status, strongestTone, withRecent, hissNote,
 } from "./format.js";
 
@@ -253,6 +253,7 @@ function toneText(tone) {
 let trendDays = 3;
 let trendKey = null;
 let showReferences = false;
+let tonePenalty = 0;
 
 // The rollup's chart, brought up to the minute by the live file's recent readings. The
 // current microphone comes first, with its level on its own until it has a background;
@@ -280,7 +281,7 @@ function renderTrend() {
   if (!source) return;
   const { chart } = source;
   const bare = !hasBackground(chart);
-  const key = `${$("trend-chart").clientWidth}:${trendDays}:${showReferences}:${history.generated_at}:${chart.until}:${source.earlier}:${bare}`;
+  const key = `${$("trend-chart").clientWidth}:${trendDays}:${showReferences}:${tonePenalty}:${history.generated_at}:${chart.until}:${source.earlier}:${bare}`;
   if (key === trendKey) return;
   trendKey = key;
 
@@ -299,9 +300,11 @@ function renderTrend() {
     node.textContent = text;
     return node;
   };
+  const penalised = !bare && tonePenalty > 0;
+  const withPenalty = (db) => (penalised ? [` (${signedDb(db + tonePenalty)} with the tone penalty)`] : []);
   const said = [];
-  if (parts.day) said.push([strong(signedDb(parts.day.db)), " above the daytime background"]);
-  if (parts.night) said.push([strong(signedDb(parts.night.db)), " above the night-time background"]);
+  if (parts.day) said.push([strong(signedDb(parts.day.db)), " above the daytime background", ...withPenalty(parts.day.db)]);
+  if (parts.night) said.push([strong(signedDb(parts.night.db)), " above the night-time background", ...withPenalty(parts.night.db)]);
   if (bare) {
     figuresLine.textContent = `There's nothing to compare ${site.source_label} with yet, so this shows the hum band's level on its own.`;
   } else if (said.length) {
@@ -320,6 +323,11 @@ function renderTrend() {
   $("key-reference").hidden = !showReferences || bare;
   $("reference-note").hidden = !showReferences || bare;
   $("reference-note").textContent = REFERENCE_NOTE;
+  $("penalty-choice").hidden = bare;
+  $("key-penalty").hidden = !penalised;
+  $("key-penalty-text").textContent = `With the ${(TONE_PENALTIES.find((option) => option.db === tonePenalty) || TONE_PENALTIES[0]).label} tone penalty`;
+  $("penalty-note").hidden = !penalised;
+  $("penalty-note").textContent = penaltyNote(tonePenalty) || "";
   $("trend-note").textContent = `${source.earlier ? "These readings come from the earlier microphone, as the current one can't be compared with the background yet. " : ""}${backgroundNote(chart, site.source_label)}`;
   drawTrend(chart, points, from, to, ended, bare, `${$("trend-heading").textContent}. ${figuresLine.textContent}`);
 }
@@ -339,10 +347,13 @@ function drawTrend(chart, points, from, to, ended, bare, summary) {
   const backgrounds = ["day", "night"].map((part) => chart.background && chart.background[part])
     .filter(Boolean).map((level) => level.db);
   levels.push(...backgrounds);
+  const penalty = bare ? 0 : tonePenalty;
+  const rated = points.map((point) => ratedLevel(point, penalty));
   const lo = Math.min(...levels) - 3;
-  // With the reference lines on, leave room for the highest of them
+  // With the reference lines on, leave room for the highest of them, and for the penalised level
   const reach = showReferences && !bare ? Math.max(...backgrounds) + REFERENCE_LEVELS.at(-1).db + 4 : -Infinity;
-  const hi = Math.max(Math.max(...levels) + 3, lo + 15, reach);
+  const ratedTop = Math.max(...rated.filter((value) => value !== null)) + 3;
+  const hi = Math.max(Math.max(...levels) + 3, lo + 15, reach, ratedTop);
   const x = (t) => ((t - from) / (to - from)) * width;
   const y = (db) => top + ((height - top - bottom) * (hi - db)) / (hi - lo);
 
@@ -425,6 +436,23 @@ function drawTrend(chart, points, from, to, ended, bare, summary) {
   }
   chartSvg.append(svg("path", { class: "background-line", d: stepPath(0) }));
 
+  // The tone penalty: a band from the hum up to its rating level, in runs of penalised blocks
+  const ratedRuns = [];
+  let ratedRun = null;
+  points.forEach((point, index) => {
+    if (rated[index] === null) {
+      ratedRun = null;
+      return;
+    }
+    if (!ratedRun) ratedRuns.push((ratedRun = []));
+    ratedRun.push({ x: x(point.t), hum: y(point.db), rated: y(rated[index]) });
+  });
+  for (const stretch of ratedRuns) {
+    const upper = stretch.map((spot) => `${spot.x},${spot.rated}`);
+    const lower = [...stretch].reverse().map((spot) => `${spot.x},${spot.hum}`);
+    chartSvg.append(svg("polygon", { class: "penalty-fill", points: [...upper, ...lower].join(" ") }));
+  }
+
   // The hum's level: lit while running, dim while it isn't
   const segments = [];
   let segment = null;
@@ -445,16 +473,21 @@ function drawTrend(chart, points, from, to, ended, bare, summary) {
     const d = coords.map(([px, py], index) => `${index ? "L" : "M"}${px},${py}`).join("") + (coords.length === 1 ? "l0.1,0" : "");
     chartSvg.append(svg("path", { class: kind === "on" ? "hum-line" : "hum-line-off", d }));
   }
+  for (const stretch of ratedRuns) {
+    const d = stretch.map((spot, index) => `${index ? "L" : "M"}${spot.x},${spot.rated}`).join("") + (stretch.length === 1 ? "l0.1,0" : "");
+    chartSvg.append(svg("path", { class: "penalty-line", d }));
+  }
 
-  // The gap at the latest reading, marked and measured
+  // The gap at the latest reading, marked and measured, up to the rating level when penalised
   const latest = [...points].reverse().find((point) => point.db !== null);
-  if (latest && latest.on === 1 && latest.background && latest.db - latest.background.db >= 0.5) {
+  const latestLevel = latest ? ratedLevel(latest, penalty) ?? latest.db : null;
+  if (latest && latest.on === 1 && latest.background && latestLevel - latest.background.db >= 0.5) {
     const at = x(latest.t) - 6;
-    const high = y(latest.db);
+    const high = y(latestLevel);
     const low = y(latest.background.db);
     chartSvg.append(svg("path", { class: "gap-mark", d: `M${at - 5},${high}H${at}V${low}H${at - 5}` }));
     chartSvg.append(svg("text", { class: "gap-text", x: at - 10, y: (high + low) / 2 + 6, "text-anchor": "end" },
-      signedDb(latest.db - latest.background.db)));
+      signedDb(latestLevel - latest.background.db)));
   }
 
   // A scale in place of an axis: how tall 10 dB is
@@ -480,7 +513,7 @@ function drawTrend(chart, points, from, to, ended, bare, summary) {
     dot.setAttribute("cx", px);
     dot.setAttribute("cy", py);
     dot.setAttribute("visibility", point.db === null ? "hidden" : "visible");
-    tip.textContent = trendText(chart, point);
+    tip.textContent = trendText(chart, point, penalty);
     tip.hidden = false;
     const scale = box.getBoundingClientRect().width / width;
     const room = tip.offsetWidth / 2 + 8;
@@ -517,20 +550,30 @@ function drawTrend(chart, points, from, to, ended, bare, summary) {
   box.replaceChildren(chartSvg);
 }
 
-function trendText(chart, point) {
+function trendText(chart, point, penalty) {
   const when = siteTime(point.start, chart.timezone, { weekday: "short", hour: "2-digit", minute: "2-digit" });
   if (point.db === null) return `${when}: no readings`;
   const state = point.on === 1 ? "running" : "not clearly running";
   if (!point.background) return `${when}: ${state}`;
-  return `${when}: ${state}, ${signedDb(point.db - point.background.db)} against the ${point.background.name} background`;
+  const rated = ratedLevel(point, penalty);
+  const withPenalty = rated === null ? "" : `, ${signedDb(rated - point.background.db)} with the tone penalty`;
+  return `${when}: ${state}, ${signedDb(point.db - point.background.db)} against the ${point.background.name} background${withPenalty}`;
 }
 
 function wireRange() {
-  const buttons = document.querySelectorAll(".range button");
+  const buttons = document.querySelectorAll(".range button[data-days]");
   for (const button of buttons) {
     button.addEventListener("click", () => {
       trendDays = Number(button.dataset.days);
       for (const other of buttons) other.setAttribute("aria-pressed", String(other === button));
+      renderTrend();
+    });
+  }
+  const penalties = document.querySelectorAll("#penalty-choice button");
+  for (const button of penalties) {
+    button.addEventListener("click", () => {
+      tonePenalty = Number(button.dataset.penalty);
+      for (const other of penalties) other.setAttribute("aria-pressed", String(other === button));
       renderTrend();
     });
   }

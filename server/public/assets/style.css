@@ -255,6 +255,13 @@ h1 {
 
 .range button[aria-pressed="true"] { background: var(--sodium); color: var(--ink); }
 
+.range-label {
+  align-self: center;
+  padding: 0 0.375rem 0 0.625rem;
+  color: var(--mist);
+  font-size: 0.875rem;
+}
+
 .trend-key {
   display: flex;
   flex-wrap: wrap;
@@ -273,6 +280,7 @@ h1 {
 .key-background { height: 0; border-top: 2px solid var(--mist); }
 .key-above { height: 0.875rem; width: 0.875rem; border-radius: 2px; background: rgb(244 185 66 / 0.3); }
 .key-reference { height: 0; border-top: 2px dashed var(--mist); }
+.key-penalty { height: 0; border-top: 2px dashed var(--sodium); }
 .key-night { height: 0.875rem; width: 0.875rem; border-radius: 2px; background: #0b1424; outline: 1px solid var(--night-raised); }
 
 .trend-frame { position: relative; margin-top: 1rem; }
@@ -297,6 +305,8 @@ h1 {
 .hum-line-off { fill: none; stroke: var(--mist-muted); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; stroke-dasharray: 1 5; }
 .gap-mark { fill: none; stroke: #fff; stroke-width: 1.5; }
 .bound-line { fill: none; stroke: var(--mist-muted); stroke-opacity: 0.55; stroke-width: 1; }
+.penalty-fill { fill: rgb(244 185 66 / 0.14); }
+.penalty-line { fill: none; stroke: var(--sodium); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; stroke-dasharray: 5 4; }
 .reference-line { fill: none; stroke: var(--mist); stroke-opacity: 0.8; stroke-width: 1.5; stroke-dasharray: 6 5; }
 
 .reference-text {
@@ -743,7 +753,8 @@ h3 { font-size: 1.25rem; font-weight: 600; }
 @media (forced-colors: active) {
   button { border-color: ButtonText; }
   .stem, .base-line, .grid-line { stroke: CanvasText; }
-  .hum-line, .background-line, .gap-mark, .scale-mark, .bound-line, .reference-line { stroke: CanvasText; }
+  .hum-line, .background-line, .gap-mark, .scale-mark, .bound-line, .reference-line, .penalty-line { stroke: CanvasText; }
+  .penalty-fill { fill: Highlight; fill-opacity: 0.2; }
   .reference-text { fill: CanvasText; }
   .hum-line-off { stroke: GrayText; }
   .above-fill { fill: Highlight; fill-opacity: 0.4; }

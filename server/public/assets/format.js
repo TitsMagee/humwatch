@@ -389,6 +389,29 @@ export const REFERENCE_NOTE =
   "roughly twice as loud. BS 4142 assesses A-weighted levels, with penalties for tones, so on these unweighted " +
   "readings the lines are a guide, not an assessment.";
 
+// BS 4142's tonal penalties, from its subjective method: added to the level of the sound
+// while the source runs, to give the rating level that the reference lines are judged against
+export const TONE_PENALTIES = [
+  { db: 0, label: "None" },
+  { db: 2, label: "+2 dB", name: "just perceptible" },
+  { db: 4, label: "+4 dB", name: "clearly perceptible" },
+];
+
+// The level with the tone penalty added, only while the source was running against a background
+export function ratedLevel(point, penalty) {
+  if (!penalty || point.db === null || point.on !== 1 || !point.background) return null;
+  return point.db + penalty;
+}
+
+export function penaltyNote(penalty) {
+  const chosen = TONE_PENALTIES.find((option) => option.db === penalty);
+  if (!chosen || !chosen.name) return null;
+  return `Tone penalty: the dashed line adds ${chosen.label} to the hum while it runs, BS 4142's penalty for a tone ` +
+    `that is ${chosen.name}. It allows +2 dB for a just perceptible tone, +4 dB for a clearly perceptible one and ` +
+    "+6 dB for a highly perceptible one, added to the sound's level to give the rating level that is compared with " +
+    "the background. Whether the tone is perceptible is a judgement made by listening at the receptor.";
+}
+
 // The rhythmic hiss, in words, while the logger hears it pulsing
 export function hissNote(hiss, label) {
   if (!hiss || hiss.pulsing !== true || typeof hiss.hz !== "number") return null;

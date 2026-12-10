@@ -9,7 +9,7 @@ import pytest
 from conftest import sine
 from humwatch import learn
 from humwatch.config import ConfigError, load, validate
-from humwatch.events import BAND, WIDE, ClipRecorder, EventDetector
+from humwatch.events import BAND, TONE, WIDE, ClipRecorder, EventDetector
 from humwatch.fingerprint import Baseline, load_baseline, save_baseline
 from humwatch.health import check as health_check
 from humwatch.minute import Minute, summarise
@@ -53,6 +53,66 @@ def test_a_lasting_step_becomes_the_new_normal(cfg):
     for _ in range(120):
         detector.add(frame(wide=-40.0))
     assert [detector.add(frame(wide=-20.0)) for _ in range(5)].count(WIDE) == 1
+
+
+TONE_30HZ = {"name": "30hz", "hz": [30, 30.5], "ref_hz": [31.5, 36],
+             "rise_db": 12, "prominence_db": 12, "min_seconds": 20}
+
+
+def tone_detector(cfg):
+    cfg["clips"]["tone_triggers"] = [TONE_30HZ]
+    analyzer = Analyzer(validate(cfg))
+    return analyzer, EventDetector(cfg, analyzer.band_freqs)
+
+
+def noise(rng, level):
+    return level * rng.normal(size=96000)
+
+
+def test_tone_trigger_fires_once_when_the_tone_switches_on(cfg):
+    analyzer, detector = tone_detector(cfg)
+    rng = np.random.default_rng(1)
+    quiet = [detector.add(analyzer.process(t, noise(rng, 0.001))) for t in range(120)]
+    assert TONE not in quiet
+    on = [detector.add(analyzer.process(t, noise(rng, 0.001) + sine(30, 0.02))) for t in range(120, 240)]
+    assert on.count(TONE) == 1 and on.index(TONE) == 19
+    assert detector.tone[0] == "30hz" and detector.tone[1] == [30, 30.5]
+
+
+def test_tone_trigger_ignores_broadband_rise_and_short_tones(cfg):
+    analyzer, detector = tone_detector(cfg)
+    rng = np.random.default_rng(2)
+    for t in range(120):
+        detector.add(analyzer.process(t, noise(rng, 0.001)))
+    # Everything 30 dB louder: the tone's bins rise but stand out from nothing
+    assert TONE not in [detector.add(analyzer.process(t, noise(rng, 0.03))) for t in range(120, 180)]
+    for t in range(180, 300):
+        detector.add(analyzer.process(t, noise(rng, 0.001)))
+    # A tone that lasts under min_seconds
+    assert TONE not in [detector.add(analyzer.process(t, noise(rng, 0.001) + sine(30, 0.02))) for t in range(300, 315)]
+
+
+def test_config_checks_tone_triggers(cfg):
+    cfg["clips"]["tone_triggers"] = [dict(TONE_30HZ, hz=[20, 21])]
+    with pytest.raises(ConfigError, match="outside band_hz"):
+        validate(cfg)
+    cfg["clips"]["tone_triggers"] = [dict(TONE_30HZ, ref_hz=[30, 36])]
+    with pytest.raises(ConfigError, match="overlap"):
+        validate(cfg)
+    cfg["clips"]["tone_triggers"] = [TONE_30HZ, TONE_30HZ]
+    with pytest.raises(ConfigError, match="own short name"):
+        validate(cfg)
+    cfg["clips"].update(tone_triggers=[], kinds=["hum"])
+    with pytest.raises(ConfigError, match="unknown kinds"):
+        validate(cfg)
+
+
+def test_clips_only_for_chosen_kinds(cfg, tmp_path):
+    cfg["clips"].update(enabled=True, kinds=["tone"], min_free_mb=0)
+    recorder = ClipRecorder(cfg, Store(tmp_path))
+    assert recorder.start("a", WIDE, 1000.0) is False
+    assert recorder.start("b", BAND, 1000.0) is False
+    assert recorder.start("c", TONE, 1000.0) is True
 
 
 def test_clips_off_by_default(cfg, tmp_path):
@@ -357,6 +417,27 @@ def test_clip_upload(cfg, tmp_path, server):
     path, headers, body = server.seen[0]
     assert path == "/api/clip.php" and headers["X-HumWatch-Event"] == "100-wide" and body == b"fLaC123"
     assert store.pending_clips() == []
+
+
+def test_refused_clip_is_dropped_but_kept_on_disk(cfg, tmp_path, server):
+    server.status = 409
+    store = Store(tmp_path)
+    clip = tmp_path / "a.flac"
+    clip.write_bytes(b"fLaC123")
+    store.add_clip("100-tone", str(clip), 100)
+    uploader_for(cfg, server).send_once(store)
+    assert store.pending_clips() == [] and clip.exists()
+
+
+def test_clip_rejected_for_bad_signature_is_retried(cfg, tmp_path, server):
+    server.status = 401
+    store = Store(tmp_path)
+    clip = tmp_path / "a.flac"
+    clip.write_bytes(b"fLaC123")
+    store.add_clip("100-tone", str(clip), 100)
+    with pytest.raises(Exception):
+        uploader_for(cfg, server).send_once(store)
+    assert len(store.pending_clips()) == 1
 
 
 def interim_processor(cfg):

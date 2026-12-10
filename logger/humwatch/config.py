@@ -32,6 +32,8 @@ DEFAULTS = {
         "min_gap_seconds": 300,
         "retention_days": 30,
         "min_free_mb": 1000,
+        "kinds": ["wide", "band", "tone"],
+        "tone_triggers": [],
     },
     "paths": {
         "data_dir": "data",
@@ -92,6 +94,26 @@ def validate(cfg):
     det = cfg["detector"]
     if not 0 <= det["off_fraction"] < det["on_fraction"] <= 1:
         raise ConfigError("detector needs 0 <= off_fraction < on_fraction <= 1")
+    clips = cfg["clips"]
+    unknown = set(clips["kinds"]) - {"wide", "band", "tone"}
+    if unknown:
+        raise ConfigError(f"clips.kinds has unknown kinds {sorted(unknown)}")
+    names = set()
+    for trigger in clips["tone_triggers"]:
+        name = trigger.get("name")
+        if not isinstance(name, str) or not 0 < len(name) <= 20 or name in names:
+            raise ConfigError("each clips.tone_triggers entry needs its own short name")
+        names.add(name)
+        for key in ("hz", "ref_hz"):
+            pair = trigger.get(key, [])
+            _check_range(f"tone trigger {name} {key}", pair)
+            if pair[0] < band[0] or pair[1] > band[1]:
+                raise ConfigError(f"tone trigger {name} {key} {pair} is outside band_hz {band}")
+        if trigger["hz"][0] <= trigger["ref_hz"][1] and trigger["ref_hz"][0] <= trigger["hz"][1]:
+            raise ConfigError(f"tone trigger {name} ref_hz must not overlap hz")
+        for key in ("rise_db", "prominence_db", "min_seconds"):
+            if not isinstance(trigger.get(key), (int, float)) or trigger[key] <= 0:
+                raise ConfigError(f"tone trigger {name} needs a positive {key}")
     upload = cfg["upload"]
     if upload["url"]:
         if not upload["url"].startswith("https://"):

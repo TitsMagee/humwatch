@@ -17,6 +17,8 @@ logger = logging.getLogger("humwatch")
 
 WIDE = "wide"  # rise above the hum band, e.g. yard work, lorries, machinery hiss
 BAND = "band"  # rise inside the hum band, e.g. a motor running for a while
+TONE = "tone"  # a named narrow tone switching on, e.g. a machine at a fixed speed
+KINDS = (WIDE, BAND, TONE)
 
 HISTORY_SECONDS = 600
 MIN_HISTORY_SECONDS = 60
@@ -29,11 +31,15 @@ class _Rise:
         self.history = deque(maxlen=HISTORY_SECONDS)
         self.run = 0
 
-    def add(self, level):
-        """True on the frame where a sustained rise is first confirmed."""
+    def add(self, level, ok=True):
+        """True on the frame where a sustained rise is first confirmed.
+
+        ok=False holds back a frame that rose for the wrong reason, e.g. broadband noise
+        lifting a tone's bins with everything around them.
+        """
         fired = False
         if len(self.history) >= MIN_HISTORY_SECONDS:
-            if level >= float(np.median(self.history)) + self.rise_db:
+            if ok and level >= float(np.median(self.history)) + self.rise_db:
                 self.run += 1
                 fired = self.run == self.min_seconds
                 # A level that never comes back down is the new normal, not an event
@@ -48,17 +54,54 @@ class _Rise:
         return fired
 
 
+def _db(power):
+    return 10 * np.log10(max(float(power), 1e-30))
+
+
+class _ToneTrigger:
+    """A narrow tone that rises over its own recent level and stands out from its neighbours."""
+
+    def __init__(self, spec, band_freqs):
+        self.name = spec["name"]
+        self.hz = list(spec["hz"])
+        self.bins = (band_freqs >= spec["hz"][0]) & (band_freqs <= spec["hz"][1])
+        self.ref = (band_freqs >= spec["ref_hz"][0]) & (band_freqs <= spec["ref_hz"][1])
+        if not self.bins.any() or not self.ref.any():
+            raise ValueError(f"tone trigger {self.name} has no bins in the band")
+        self.prominence_db = float(spec["prominence_db"])
+        self.rise = _Rise(float(spec["rise_db"]), int(spec["min_seconds"]))
+
+    def add(self, band_power):
+        level = _db(np.mean(band_power[self.bins]))
+        prominence = level - _db(np.median(band_power[self.ref]))
+        return self.rise.add(level, prominence >= self.prominence_db), level
+
+
 class EventDetector:
-    def __init__(self, cfg):
+    def __init__(self, cfg, band_freqs=None):
         section = cfg["clips"]
         rise, seconds = float(section["rise_db"]), int(section["min_seconds"])
         self.wide = _Rise(rise, seconds)
         self.band = _Rise(rise, seconds)
+        specs = section["tone_triggers"]
+        if specs and band_freqs is None:
+            raise ValueError("tone triggers need the band's frequencies")
+        self.tones = [_ToneTrigger(spec, np.asarray(band_freqs)) for spec in specs]
+        self.tone = None  # (name, hz, level) of the last tone event
 
     def add(self, frame):
         """Return the kind of event this frame confirms, or None."""
         wide = self.wide.add(frame.wide_db)
         band = self.band.add(frame.band_db)
+        tone = None
+        for trigger in self.tones:
+            fired, level = trigger.add(frame.band_power)
+            if fired and tone is None:
+                tone = (trigger.name, trigger.hz, level)
+        # A tone is the most specific thing to have caught, so it names the event
+        if tone:
+            self.tone = tone
+            return TONE
         if wide:
             return WIDE
         if band:
@@ -72,6 +115,7 @@ class ClipRecorder:
     def __init__(self, cfg, store):
         section = cfg["clips"]
         self.enabled = bool(section["enabled"])
+        self.kinds = set(section["kinds"])
         self.store = store
         self.sample_rate = cfg["audio"]["sample_rate"]
         self.decimation = int(section["decimation"])
@@ -103,7 +147,7 @@ class ClipRecorder:
 
     def start(self, event_id, kind, t):
         """Begin a clip. Returns True if this event will have one."""
-        if not self.enabled or self.active is not None:
+        if not self.enabled or self.active is not None or kind not in self.kinds:
             return False
         day = int(t // 86400)
         if day != self.day:

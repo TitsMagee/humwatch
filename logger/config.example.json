@@ -76,7 +76,11 @@
     "max_per_day": 40,
     "min_gap_seconds": 300,
     "retention_days": 30,
-    "min_free_mb": 1000
+    "min_free_mb": 1000,
+    "kinds": ["wide", "band", "tone"],
+    "_kinds_comment": "Which events get a clip. [\"tone\"] records only the tone triggers below.",
+    "tone_triggers": [],
+    "_tone_triggers_comment": "Named narrow tones that make a 'tone' event when they switch on, e.g. {\"name\": \"30hz\", \"hz\": [30, 30.5], \"ref_hz\": [31.5, 36], \"rise_db\": 12, \"prominence_db\": 12, \"min_seconds\": 20}. hz and ref_hz must lie inside analysis.band_hz. The tone must rise rise_db over its last 10 minutes and stand prominence_db over the median of ref_hz for min_seconds in a row."
   },
 
   "paths": {

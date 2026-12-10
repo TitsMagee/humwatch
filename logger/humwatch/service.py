@@ -9,7 +9,7 @@ import numpy as np
 
 from . import health
 from .detector import FAULT, OFF, ON, Detector, ReferenceLevel
-from .events import ClipRecorder, EventDetector
+from .events import TONE, ClipRecorder, EventDetector
 from .fingerprint import ToneMeter, load_baseline
 from .minute import MinuteBuilder
 from . import pulse
@@ -133,7 +133,7 @@ class Service:
         self.store = Store(cfg["paths"]["data_dir"])
         self.minutes = MinuteBuilder()
         self.processor = MinuteProcessor(cfg, self.analyzer.band_freqs, baseline, self.analyzer.pulse_freqs)
-        self.events = EventDetector(cfg)
+        self.events = EventDetector(cfg, self.analyzer.band_freqs)
         self.clips = ClipRecorder(cfg, self.store)
         self.capture = Capture(cfg)
         self.uploader = Uploader(cfg) if cfg["upload"]["url"] else None
@@ -234,17 +234,20 @@ class Service:
         if kind:
             event_id = f"{int(t)}-{kind}"
             has_clip = self.clips.start(event_id, kind, t)
-            self.store.queue_event(
-                {
-                    "id": event_id,
-                    "t": int(t),
-                    "kind": kind,
-                    "mic_period": self.cfg["mic_period"],
-                    "band_db": _round(frame.band_db),
-                    "wide_db": _round(frame.wide_db),
-                    "has_clip": has_clip,
-                }
-            )
+            event = {
+                "id": event_id,
+                "t": int(t),
+                "kind": kind,
+                "mic_period": self.cfg["mic_period"],
+                "band_db": _round(frame.band_db),
+                "wide_db": _round(frame.wide_db),
+                "has_clip": has_clip,
+            }
+            if kind == TONE:
+                name, hz, level = self.events.tone
+                event.update(tone=name, tone_hz=hz, tone_db=_round(level))
+                logger.info("Tone %s switched on at %d (clip: %s)", name, int(t), has_clip)
+            self.store.queue_event(event)
 
     def _housekeeping(self, now):
         days = self.cfg["paths"]["spectra_retention_days"]

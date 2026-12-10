@@ -19,6 +19,7 @@ from .store import Store
 logger = logging.getLogger("humwatch")
 
 MAX_BACKOFF_SECONDS = 300
+CLIP_REFUSED = {400, 404, 409, 413}
 
 
 def sign(secret, timestamp, body):
@@ -87,12 +88,19 @@ class Uploader(threading.Thread):
             if not clip.exists():
                 store.mark_clip_uploaded(event_id)
                 continue
-            self._post(
-                "/api/clip.php",
-                clip.read_bytes(),
-                "audio/flac",
-                headers={"X-HumWatch-Event": event_id},
-            )
+            try:
+                self._post(
+                    "/api/clip.php",
+                    clip.read_bytes(),
+                    "audio/flac",
+                    headers={"X-HumWatch-Event": event_id},
+                )
+            except urllib.error.HTTPError as exc:
+                # A refused clip would be retried forever and hold up everything behind it.
+                # 401 can be a clock out of step, so that one is still retried.
+                if exc.code not in CLIP_REFUSED:
+                    raise
+                logger.warning("Server refused clip %s (%d), kept on the Pi only", event_id, exc.code)
             store.mark_clip_uploaded(event_id)
         return len(rows)
 

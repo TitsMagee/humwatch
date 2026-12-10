@@ -61,19 +61,15 @@ class MinuteProcessor:
             self.reference.add(t, l90)
             self.detector.update(groups, l90, self.reference.value, fault=state == FAULT)
 
-    def process(self, minute):
-        fault = health.check(self.cfg, minute, self.baseline)
-        tones = []
-        groups = None
-        hiss = None
-        if minute.usable and not fault:
-            tones = self.meter.measure(minute.spectrum_db)
-            groups = sum(tone["present"] for tone in tones)
-            if self.pulse_freqs is not None:
-                hiss = pulse.measure(self.cfg, self.pulse_freqs, minute.pulse_power)
+    def score(self, t, spectrum_db, level, sub_l50, fault=None):
+        """The parts of a minute's row that depend on the fingerprint, baseline and detector.
 
-        level = minute.l90 if minute.usable and not fault else None
-        self.reference.add(minute.t, level)
+        spectrum_db and level are None for a minute with no usable reading. Re-scoring
+        stored minutes calls this too, so both always judge a minute the same way.
+        """
+        tones = self.meter.measure(spectrum_db) if spectrum_db is not None else []
+        groups = sum(tone["present"] for tone in tones) if spectrum_db is not None else None
+        self.reference.add(t, level)
         state = self.detector.update(groups, level, self.reference.value, fault=bool(fault))
 
         excess = None
@@ -83,27 +79,11 @@ class MinuteProcessor:
             # An interim baseline has no stopped level, so there is no honest excess
             excess = None if interim else level - self.baseline.band_l90_db
             threshold = float(self.cfg["wind"]["sub_excess_db"])
-            wind = minute.sub_l50 - self.baseline.sub_db >= threshold
+            wind = sub_l50 - self.baseline.sub_db >= threshold
 
         return {
-            "t": minute.t,
-            "mic_period": self.cfg["mic_period"],
-            "n_frames": minute.n_frames,
             "state": state,
             "provisional": self.detector.provisional or (interim and state in (ON, OFF)),
-            "fault": fault,
-            "calibrated": self.calibrated,
-            "l90": _round(minute.l90),
-            "l50": _round(minute.l50),
-            "leq": _round(minute.leq),
-            "lmax": _round(minute.lmax),
-            "wide_l90": _round(minute.wide_l90),
-            "wide_leq": _round(minute.wide_leq),
-            "sub_l50": _round(minute.sub_l50),
-            "hiss_l50": _round(minute.hiss_l50) if minute.usable and not fault else None,
-            "pulse_hz": hiss and hiss["hz"],
-            "pulse_db": hiss and hiss["db"],
-            "pulsing": hiss and hiss["present"],
             "excess": _round(excess),
             "wind": wind,
             "groups_present": groups,
@@ -114,6 +94,44 @@ class MinuteProcessor:
                 }
                 for tone in tones
             ],
+        }
+
+    def process(self, minute):
+        fault = health.check(self.cfg, minute, self.baseline)
+        usable = minute.usable and not fault
+        hiss = None
+        if usable and self.pulse_freqs is not None:
+            hiss = pulse.measure(self.cfg, self.pulse_freqs, minute.pulse_power)
+        scored = self.score(
+            minute.t,
+            minute.spectrum_db if usable else None,
+            minute.l90 if usable else None,
+            minute.sub_l50,
+            fault,
+        )
+        return {
+            "t": minute.t,
+            "mic_period": self.cfg["mic_period"],
+            "n_frames": minute.n_frames,
+            "state": scored["state"],
+            "provisional": scored["provisional"],
+            "fault": fault,
+            "calibrated": self.calibrated,
+            "l90": _round(minute.l90),
+            "l50": _round(minute.l50),
+            "leq": _round(minute.leq),
+            "lmax": _round(minute.lmax),
+            "wide_l90": _round(minute.wide_l90),
+            "wide_leq": _round(minute.wide_leq),
+            "sub_l50": _round(minute.sub_l50),
+            "hiss_l50": _round(minute.hiss_l50) if usable else None,
+            "pulse_hz": hiss and hiss["hz"],
+            "pulse_db": hiss and hiss["db"],
+            "pulsing": hiss and hiss["present"],
+            "excess": scored["excess"],
+            "wind": scored["wind"],
+            "groups_present": scored["groups_present"],
+            "tones": scored["tones"],
         }
 
 

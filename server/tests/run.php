@@ -251,6 +251,10 @@ check('lockout blocks even the right password', !review_login($db, $config, 'rig
 check('event appears for review', count(pending_events($db)) === 1);
 check('unknown label refused', !label_event($db, $config, $event['id'], 'nonsense', '', $now));
 check('label saved', label_event($db, $config, $event['id'], 'lorry', 'reversing', $now) && pending_events($db) === []);
+$tone = ['id' => $now . '-tone', 't' => $now, 'kind' => 'tone', 'mic_period' => 'mic-1', 'band_db' => 40.0, 'wide_db' => 50.0, 'has_clip' => true];
+send($db, $config, ['events' => [$tone]], $now);
+check('tone clip saved', handle_clip($db, $config, $flac, $timestamp, $signature, $tone['id'], $now)[0] === 200);
+check('tone event appears for review', count(pending_events($db)) === 1);
 
 echo $failures === 0 ? "All passed\n" : "$failures failed\n";
 exit($failures === 0 ? 0 : 1);

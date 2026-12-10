@@ -8,7 +8,7 @@ const CLIP_MAX_BYTES = 8388608;
 const CLOCK_SKEW_SECONDS = 300;
 const STATES = ['on', 'off', 'unknown', 'fault'];
 const FAULTS = ['no_audio', 'digital_silence', 'below_floor', 'below_baseline', 'clipping'];
-const EVENT_KINDS = ['wide', 'band'];
+const EVENT_KINDS = ['wide', 'band', 'tone'];
 // live.json carries this much of the latest minutes, so the page's chart is current
 // between rollups. It needs to outlast the rollup's interval with room to spare.
 const LIVE_RECENT_SECONDS = 5400;
@@ -122,7 +122,7 @@ function store_event(PDOStatement $insert, array $event, int $now): bool
 
 function valid_event_id($id): bool
 {
-    return is_string($id) && preg_match('/^[0-9]{1,12}-(wide|band)$/', $id) === 1;
+    return is_string($id) && preg_match('/^[0-9]{1,12}-(wide|band|tone)$/', $id) === 1;
 }
 
 // Returns [status, body]. Repeats are harmless: a batch whose reply was lost is simply sent again.

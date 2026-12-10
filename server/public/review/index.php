@@ -85,7 +85,7 @@ label { display: block; margin-top: .5rem; }
 <?php foreach ($events as $event): ?>
 <section class="event">
   <strong><?= h(gmdate('D j M Y, H:i', (int) $event['t'])) ?> UTC</strong>
-  (<?= $event['kind'] === 'wide' ? 'rise above the hum band' : 'rise in the hum band' ?>)
+  (<?= ['wide' => 'rise above the hum band', 'band' => 'rise in the hum band', 'tone' => 'a watched tone switched on'][$event['kind']] ?? h($event['kind']) ?>)
   <?php if ($event['clip_file'] !== null): ?>
   <audio controls preload="none" src="clip.php?id=<?= h(urlencode($event['id'])) ?>"></audio>
   <?php else: ?>

@@ -256,5 +256,58 @@ send($db, $config, ['events' => [$tone]], $now);
 check('tone clip saved', handle_clip($db, $config, $flac, $timestamp, $signature, $tone['id'], $now)[0] === 200);
 check('tone event appears for review', count(pending_events($db)) === 1);
 
+// Re-scoring: a stop the logger missed at the time, found later
+reset_tables($db);
+function send_rescore(PDO $db, array $config, array $rows, int $now): array
+{
+    $body = (string) json_encode(['minutes' => $rows]);
+    [$timestamp, $signature] = signed($config, $body, $now);
+    return handle_rescore($db, $config, $body, $timestamp, $signature, $now);
+}
+$start = (int) (floor(($now - 86400) / 900) * 900);
+$rows = [];
+for ($i = 0; $i < 120; $i++) {
+    $rows[] = minute_row($start + $i * 60, 'on', $i >= 60 && $i < 100 ? ['l90' => 34.0] : []);
+}
+send($db, $config, ['minutes' => $rows], $start + 120 * 60);
+run_rollup($db, $config, $start + 120 * 60);
+check('before re-scoring, one long run', count($db->query('SELECT start_t FROM runs')->fetchAll()) === 1);
+
+$stopped = [];
+for ($i = 60; $i < 100; $i++) {
+    $stopped[] = ['t' => $start + $i * 60, 'mic_period' => 'mic-1', 'state' => 'off', 'provisional' => true,
+        'excess' => 0.0, 'wind' => false, 'groups_present' => 0, 'tones' => []];
+}
+[$status, $reply] = send_rescore($db, $config, array_merge($stopped, [
+    ['t' => $start + 500 * 60, 'mic_period' => 'mic-1', 'state' => 'off'],  // not held
+    ['t' => $start, 'mic_period' => 'mic-1', 'state' => 'fault'],           // can't be re-scored into a fault
+]), $start + 120 * 60);
+check('re-scored minutes accepted', $status === 200 && $reply['minutes'] === 40 && $reply['rejected'] === 2);
+$minute = $db->query('SELECT state, provisional, groups_present, excess, leq, tones FROM minutes WHERE t = ' . ($start + 70 * 60))->fetch();
+check('re-scoring changes the scoring only', $minute['state'] === 'off' && (int) $minute['provisional'] === 1
+    && (int) $minute['groups_present'] === 0 && (float) $minute['excess'] === 0.0 && (float) $minute['leq'] === 42.0 && $minute['tones'] === '[]');
+check('re-scoring marks where the rollup must redo', meta_get($db, 'rescore_from') === (string) ($start + 60 * 60));
+check('an empty re-score changes nothing', send_rescore($db, $config, [], $start + 120 * 60)[1]['minutes'] === 0
+    && meta_get($db, 'rescore_from') === (string) ($start + 60 * 60));
+$wrong = ['minutes' => [['t' => $start, 'mic_period' => 'mic-1', 'state' => 'off']]];
+check('re-scoring needs a signature', handle_rescore($db, $config, (string) json_encode($wrong), (string) $now, 'bad', $now)[0] === 401);
+
+$history = run_rollup($db, $config, $start + 120 * 60);
+$runs = $db->query('SELECT state, start_t, end_t, ended_by FROM runs ORDER BY start_t')->fetchAll();
+check('runs rebuilt around the found stop', count($runs) === 3 && $runs[0]['ended_by'] === 'off'
+    && $runs[1]['state'] === 'off' && (int) $runs[1]['start_t'] === $start + 60 * 60 && (int) $runs[1]['end_t'] === $start + 99 * 60
+    && $runs[1]['ended_by'] === 'on' && $runs[2]['ended_by'] === null);
+check('blocks rebuilt too', (int) $db->query('SELECT minutes_on FROM quarters WHERE t = ' . ($start + 60 * 60))->fetchColumn() === 0);
+check('chart shows the found stop', $history['chart']['on'][4] === 0 && $history['chart']['on'][3] === 1);
+check('the rewind happens once', meta_get($db, 'rescore_from') === '');
+run_rollup($db, $config, $start + 125 * 60);
+check('rollup after a re-score repeats safely', count($db->query('SELECT start_t FROM runs')->fetchAll()) === 3);
+
+$running = array_map(fn($row) => ['state' => 'on', 'provisional' => false] + $row, $stopped);
+send_rescore($db, $config, $running, $start + 130 * 60);
+run_rollup($db, $config, $start + 130 * 60);
+$runs = $db->query('SELECT state, ended_by FROM runs ORDER BY start_t')->fetchAll();
+check('re-scoring back joins the run again', count($runs) === 1 && $runs[0]['state'] === 'on' && $runs[0]['ended_by'] === null);
+
 echo $failures === 0 ? "All passed\n" : "$failures failed\n";
 exit($failures === 0 ? 0 : 1);

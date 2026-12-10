@@ -108,6 +108,42 @@ function update_runs(PDO $db, array $config): void
     $db->commit();
 }
 
+// After minutes are re-scored, runs and blocks from the earliest of them are out of date.
+// Runs that reach it are dropped and the one before reopened, so it can grow again if the
+// next minute now matches it. The cursors step back and the usual rollup redoes the rest.
+function rewind_for_rescore(PDO $db): void
+{
+    $db->beginTransaction();
+    // Locked, so a re-score arriving meanwhile waits rather than being cleared unseen
+    $from = $db->query("SELECT v FROM meta WHERE k = 'rescore_from' FOR UPDATE")->fetchColumn();
+    if ($from === false || $from === '') {
+        $db->commit();
+        return;
+    }
+    $from = (int) $from;
+    $first = $db->prepare('SELECT start_t FROM runs WHERE end_t >= ? ORDER BY start_t LIMIT 1');
+    $first->execute([$from]);
+    $start = $first->fetchColumn();
+    if ($start !== false) {
+        $db->prepare('DELETE FROM runs WHERE start_t >= ?')->execute([$start]);
+        $before = $db->prepare('SELECT start_t, end_t FROM runs WHERE start_t < ? ORDER BY start_t DESC LIMIT 1');
+        $before->execute([$start]);
+        $previous = $before->fetch();
+        if ($previous === false) {
+            meta_set($db, 'runs_cursor', (string) ((int) $start - 1));
+        } else {
+            $db->prepare('UPDATE runs SET ended_by = NULL WHERE start_t = ?')->execute([$previous['start_t']]);
+            meta_set($db, 'runs_cursor', (string) $previous['end_t']);
+        }
+    }
+    $quarter = (int) (floor($from / QUARTER_SECONDS) * QUARTER_SECONDS);
+    if ((int) meta_get($db, 'quarters_cursor', '0') > $quarter) {
+        meta_set($db, 'quarters_cursor', (string) $quarter);
+    }
+    $db->prepare("DELETE FROM meta WHERE k = 'rescore_from'")->execute();
+    $db->commit();
+}
+
 function update_quarters(PDO $db, int $now): void
 {
     $cursor = (int) meta_get($db, 'quarters_cursor', '0');
@@ -429,6 +465,7 @@ function delete_old_clips(PDO $db, array $config, int $now): int
 
 function run_rollup(PDO $db, array $config, int $now): array
 {
+    rewind_for_rescore($db);
     update_runs($db, $config);
     update_quarters($db, $now);
     $history = build_history($db, $now, (string) ($config['timezone'] ?? date_default_timezone_get()));

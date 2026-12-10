@@ -197,6 +197,78 @@ function handle_ingest(PDO $db, array $config, string $body, string $timestamp, 
     return [200, ['ok' => true, 'minutes' => count($minutes) - $rejected, 'rejected' => $rejected]];
 }
 
+// Minutes judged again on the logger with newer tone groups or baseline. Only the scoring
+// changes: the measured levels stay as they were sent. Minutes the server doesn't hold, and
+// faults, are left alone. The next rollup rebuilds runs and blocks from the earliest one.
+function handle_rescore(PDO $db, array $config, string $body, string $timestamp, string $signature, int $now): array
+{
+    if (strlen($body) > INGEST_MAX_BYTES) {
+        return [413, ['error' => 'too large']];
+    }
+    if (!signature_valid($config['ingest_secret'], $timestamp, $signature, $body, $now)) {
+        return [401, ['error' => 'bad signature']];
+    }
+    $data = json_decode($body, true);
+    if (!is_array($data) || !is_array($data['minutes'] ?? null)) {
+        return [400, ['error' => 'bad json']];
+    }
+
+    $update = $db->prepare(
+        "UPDATE minutes SET state = ?, provisional = ?, excess = ?, wind = ?, groups_present = ?, tones = ?
+         WHERE t = ? AND mic_period = ? AND state <> 'fault'"
+    );
+    $find = $db->prepare("SELECT 1 FROM minutes WHERE t = ? AND mic_period = ? AND state <> 'fault'");
+    $rejected = 0;
+    $updated = 0;
+    $earliest = null;
+    $db->beginTransaction();
+    try {
+        foreach ($data['minutes'] as $row) {
+            $groups = is_array($row) ? ($row['groups_present'] ?? null) : null;
+            $wind = is_array($row) ? ($row['wind'] ?? null) : null;
+            if (
+                !is_array($row)
+                || !valid_time($row['t'] ?? null, $now)
+                || !valid_mic_period($row['mic_period'] ?? null)
+                || !in_array($row['state'] ?? null, ['on', 'off', 'unknown'], true)
+                || ($groups !== null && !(is_int($groups) && $groups >= 0 && $groups <= 255))
+                || ($wind !== null && !is_bool($wind))
+            ) {
+                $rejected++;
+                continue;
+            }
+            $find->execute([$row['t'], $row['mic_period']]);
+            if ($find->fetchColumn() === false) {
+                $rejected++;
+                continue;
+            }
+            $update->execute([
+                $row['state'],
+                ($row['provisional'] ?? false) === true ? 1 : 0,
+                number_or_null($row['excess'] ?? null),
+                $wind === null ? null : ($wind ? 1 : 0),
+                $groups,
+                json_encode(clean_tones($row['tones'] ?? [])),
+                $row['t'],
+                $row['mic_period'],
+            ]);
+            $updated++;
+            $earliest = $earliest === null ? $row['t'] : min($earliest, $row['t']);
+        }
+        if ($earliest !== null) {
+            $pending = $db->query("SELECT v FROM meta WHERE k = 'rescore_from' FOR UPDATE")->fetchColumn();
+            $from = $pending === false || $pending === '' ? $earliest : min((int) $pending, $earliest);
+            $db->prepare("INSERT INTO meta (k, v) VALUES ('rescore_from', ?) ON DUPLICATE KEY UPDATE v = VALUES(v)")
+                ->execute([(string) $from]);
+        }
+        $db->commit();
+    } catch (Throwable $error) {
+        $db->rollBack();
+        throw $error;
+    }
+    return [200, ['ok' => true, 'minutes' => $updated, 'rejected' => $rejected]];
+}
+
 // Only named fields ever reach the public file.
 function clean_live(array $live, int $now): array
 {

@@ -72,6 +72,17 @@ You don't have to be there when a stop happens. Spectra are saved every minute f
 
 Until there is a stop, `humwatch --config config.json interim-baseline` estimates a stand-in from the frequencies either side of each tone, using at least an hour of readings (a day or more is better). Restart the logger to use it. Readings are then marked provisional, the page says it is going by tones alone, and no level is given above the background. Leave out any tone that might come from something else, such as a heat pump, because this baseline can't rule it out. A baseline from real stops replaces it.
 
+### Re-scoring after a change
+
+Each minute is judged once, as it is logged, so changing the tone groups or the baseline leaves earlier minutes as they were judged. A stop missed then stays missed, and the page can't use it as background. To judge saved minutes again with the current settings:
+
+```sh
+humwatch --config config.json rescore --since 2026-11-30 --dry-run
+humwatch --config config.json rescore --since 2026-11-30
+```
+
+The dry run shows how many minutes would change state. The real run sends the new scoring to the server and then updates the Pi. The server changes only the states, tones and excess of minutes it already holds, and its next rollup rebuilds the runs and the chart from the earliest re-scored minute. Measured levels never change. Only minutes whose spectra are still saved can be re-scored, and faults stay faults. Restart the logger afterwards so its detector starts from the new states. Running it again is harmless. The server needs `api/rescore.php` and the updated `lib/` files first.
+
 ### Changing the hum band
 
 The band's width decides every level, so readings over a different band don't compare, and a baseline only fits the band it was built over. A logger refuses a baseline from another band and stays at unknown until it has one. To change `analysis.band_hz`:

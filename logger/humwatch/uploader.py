@@ -135,6 +135,25 @@ class Uploader(threading.Thread):
             flush()
         return sent
 
+    def send_rescored(self, rows):
+        """Send re-scored minutes in batches. Returns rows sent.
+
+        The server changes only the scoring of minutes it already holds, and rebuilds its
+        runs from the earliest one. A failure raises: running rescore again is harmless.
+        """
+        sent = 0
+        for start in range(0, len(rows), self.batch):
+            batch = rows[start:start + self.batch]
+            try:
+                self._post("/api/rescore.php", json.dumps({"minutes": batch}).encode(), "application/json")
+            except urllib.error.HTTPError as exc:
+                hint = " (is rescore.php on the server yet?)" if exc.code == 404 else ""
+                raise RuntimeError(f"server refused re-scored minutes: {exc.code}{hint}. Sent {sent}") from exc
+            except (urllib.error.URLError, OSError) as exc:
+                raise RuntimeError(f"could not reach the server: {exc}. Sent {sent}") from exc
+            sent += len(batch)
+        return sent
+
     def run(self):
         store = Store(self.data_dir)
         backoff = self.interval

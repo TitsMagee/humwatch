@@ -162,6 +162,47 @@ def _validate(cfg, args):
     print(json.dumps(learn.validate(minutes, stops), indent=2))
 
 
+def _when(text):
+    """An ISO date or time, local unless it says otherwise, as Unix seconds."""
+    return datetime.fromisoformat(text).astimezone().timestamp()
+
+
+def _rescore(cfg, args):
+    from .rescore import rescore
+    from .uploader import Uploader
+
+    freqs = Analyzer(cfg).band_freqs
+    baseline = load_baseline(cfg["paths"]["baseline"], cfg["mic_period"], freqs)
+    if baseline is None:
+        sys.exit("No baseline for this mic period: there is nothing to score against")
+    since = _when(args.since)
+    until = _when(args.until) if args.until else time.time()
+    store = Store(cfg["paths"]["data_dir"])
+    try:
+        rows, changes = rescore(cfg, store, freqs, baseline, since, until)
+    except ValueError as exc:
+        sys.exit(str(exc))
+    if not rows:
+        sys.exit("No minutes with saved spectra in that range")
+
+    print(f"Re-scored {len(rows)} minutes, {_clock(rows[0]['t'])} to {_clock(rows[-1]['t'])}")
+    for (old, new), count in sorted(changes.items(), key=lambda item: -item[1]):
+        print(f"  {old:>7} -> {new:<7} {count}")
+    if args.dry_run:
+        print("Dry run: nothing changed")
+        return
+
+    if args.local_only or not cfg["upload"]["url"]:
+        print("Not sending to the server")
+    else:
+        try:
+            print(f"Sent {Uploader(cfg).send_rescored(rows)} minutes to the server")
+        except RuntimeError as exc:
+            sys.exit(f"{exc}. Nothing was changed on the Pi; run the same command again.")
+    store.restate(rows)
+    print("Updated the Pi's minutes. Restart the logger so its detector starts from the new states.")
+
+
 def _send_archive(cfg, args):
     from .uploader import Uploader
 
@@ -199,6 +240,13 @@ def main(argv=None):
     stops.add_argument("--min-minutes", type=int, default=20, help="shortest stretch to report")
     stops.add_argument("--level-drop", type=float, default=3.0, help="level fall (dB) needed for 'likely'")
     stops.set_defaults(func=_find_stops)
+
+    again = commands.add_parser("rescore", help="judge saved minutes again with the current tone groups and baseline")
+    again.add_argument("--since", required=True, help="first minute to change, as an ISO date or time")
+    again.add_argument("--until", help="stop before this ISO time (default: now)")
+    again.add_argument("--dry-run", action="store_true", help="only show what would change")
+    again.add_argument("--local-only", action="store_true", help="change the Pi's minutes but not the server's")
+    again.set_defaults(func=_rescore)
 
     archive = commands.add_parser("send-archive", help="upload older readings from a JSON lines file")
     archive.add_argument("file")

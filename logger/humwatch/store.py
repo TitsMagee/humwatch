@@ -63,6 +63,14 @@ class Store:
                     "INSERT OR REPLACE INTO spectra VALUES (?,?,?)", (row["t"], row["mic_period"], blob)
                 )
 
+    def restate(self, rows):
+        """Store re-scored states and tone counts. Nothing is queued: rescore sends them itself."""
+        with self.db:
+            self.db.executemany(
+                "UPDATE minutes SET state=?, groups_present=? WHERE t=? AND mic_period=?",
+                [(row["state"], row["groups_present"], row["t"], row["mic_period"]) for row in rows],
+            )
+
     def recent_minutes(self, mic_period, since):
         return self.db.execute(
             "SELECT t, l90, groups_present, state FROM minutes "

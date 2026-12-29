@@ -58,7 +58,7 @@ class MinuteProcessor:
     def seed(self, rows):
         """Rebuild detector memory from stored minutes after a restart."""
         for t, l90, groups, state in rows:
-            self.reference.add(t, l90)
+            self.reference.add(t, None if state == FAULT else l90)
             self.detector.update(groups, l90, self.reference.value, fault=state == FAULT)
 
     def score(self, t, spectrum_db, level, sub_l50, fault=None):

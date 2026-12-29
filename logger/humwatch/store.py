@@ -71,6 +71,20 @@ class Store:
                 [(row["state"], row["groups_present"], row["t"], row["mic_period"]) for row in rows],
             )
 
+    def mark_fault(self, mic_period, start, end):
+        """Mark a range of minutes as a mic fault. Levels are kept. Returns minutes changed."""
+        with self.db:
+            return self.db.execute(
+                "UPDATE minutes SET state='fault', groups_present=NULL "
+                "WHERE mic_period=? AND t>=? AND t<? AND state<>'fault'",
+                (mic_period, int(start), int(end)),
+            ).rowcount
+
+    def queued_minutes_between(self, start, end):
+        """How many minutes in a range are still waiting to be sent."""
+        rows = self.db.execute("SELECT body FROM outbox WHERE kind='minute'")
+        return sum(start <= json.loads(body)["t"] < end for (body,) in rows)
+
     def recent_minutes(self, mic_period, since):
         return self.db.execute(
             "SELECT t, l90, groups_present, state FROM minutes "
@@ -87,9 +101,11 @@ class Store:
         ).fetchall()
 
     def spectra(self, mic_period, since=0):
-        """Return (times, matrix of dB), one row per minute."""
+        """Return (times, matrix of dB), one row per minute. Faulty minutes are left out."""
         rows = self.db.execute(
-            "SELECT t, centi_db FROM spectra WHERE mic_period=? AND t>=? ORDER BY t", (mic_period, since)
+            "SELECT t, centi_db FROM spectra WHERE mic_period=? AND t>=? "
+            "AND t NOT IN (SELECT t FROM minutes WHERE state='fault') ORDER BY t",
+            (mic_period, since),
         ).fetchall()
         # A changed band within one period changes the spectrum's length: keep the latest band's
         if rows:

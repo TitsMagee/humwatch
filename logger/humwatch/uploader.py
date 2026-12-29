@@ -154,6 +154,17 @@ class Uploader(threading.Thread):
             sent += len(batch)
         return sent
 
+    def send_fault(self, mic_period, start, end):
+        """Mark a range of minutes the server holds as a mic fault. Repeating it is harmless."""
+        body = json.dumps({"mic_period": mic_period, "from": int(start), "until": int(end)}).encode()
+        try:
+            self._post("/api/mark-fault.php", body, "application/json")
+        except urllib.error.HTTPError as exc:
+            hint = " (is mark-fault.php on the server yet?)" if exc.code == 404 else ""
+            raise RuntimeError(f"server refused the fault: {exc.code}{hint}") from exc
+        except (urllib.error.URLError, OSError) as exc:
+            raise RuntimeError(f"could not reach the server: {exc}") from exc
+
     def run(self):
         store = Store(self.data_dir)
         backoff = self.interval

@@ -83,6 +83,17 @@ humwatch --config config.json rescore --since 2026-11-30
 
 The dry run shows how many minutes would change state. The real run sends the new scoring to the server and then updates the Pi. The server changes only the states, tones and excess of minutes it already holds, and its next rollup rebuilds the runs and the chart from the earliest re-scored minute. Measured levels never change. Only minutes whose spectra are still saved can be re-scored, and faults stay faults. Restart the logger afterwards so its detector starts from the new states. Running it again is harmless. The server needs `api/rescore.php` and the updated `lib/` files first.
 
+### Marking a mic fault afterwards
+
+Obvious faults are caught as they happen, but a failing mic can also give readings that look normal. If you find out later, mark that time as a fault:
+
+```sh
+humwatch --config config.json mark-fault --from 2026-11-30T02:00 --until 2026-11-30T23:00 --dry-run
+humwatch --config config.json mark-fault --from 2026-11-30T02:00 --until 2026-11-30T23:00
+```
+
+It marks the server first and then the Pi. The page's runs, chart and records then leave those minutes out, and so do `learn`, `baseline` and `rescore`. **There is no undo command**, so check the dry run first. Afterwards run `rescore` from the start of the fault, because the minutes after it were judged using the faulty ones, and restart the logger. The server needs `api/mark-fault.php` and the updated `lib/` files first.
+
 ### Changing the hum band
 
 The band's width decides every level, so readings over a different band don't compare, and a baseline only fits the band it was built over. A logger refuses a baseline from another band and stays at unknown until it has one. To change `analysis.band_hz`:

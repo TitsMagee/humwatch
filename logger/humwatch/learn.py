@@ -108,7 +108,7 @@ def build_baseline(mic_period, freqs, times, spectra_db, minutes, stops):
     levels = [
         row
         for row in minutes
-        if row[1] is not None and any(start <= row[0] < end for start, end in stops)
+        if row[1] is not None and row[4] != "fault" and any(start <= row[0] < end for start, end in stops)
     ]
     if not levels:
         raise ValueError("no level readings inside the stops")

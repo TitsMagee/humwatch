@@ -6,6 +6,7 @@ import logging
 import signal
 import sys
 import time
+from collections import Counter
 from datetime import datetime
 
 import numpy as np
@@ -203,6 +204,39 @@ def _rescore(cfg, args):
     print("Updated the Pi's minutes. Restart the logger so its detector starts from the new states.")
 
 
+def _mark_fault(cfg, args):
+    from .uploader import Uploader
+
+    start, end = _when(args.since), _when(args.until)
+    if not start < end <= time.time():
+        sys.exit("--from must be before --until, and neither can be in the future")
+    store = Store(cfg["paths"]["data_dir"])
+    states = Counter(row[4] for row in store.minutes_between(cfg["mic_period"], start, end))
+    if not states:
+        sys.exit("No logged minutes for this mic period in that range")
+    print(f"{sum(states.values())} minutes, {_clock(start)} up to {_clock(end)}")
+    for state, count in states.most_common():
+        print(f"  {state:>7} -> fault   {count}" if state != "fault" else f"  already fault      {count}")
+    if args.dry_run:
+        print("Dry run: nothing changed")
+        return
+
+    if args.local_only or not cfg["upload"]["url"]:
+        print("Not sending to the server")
+    else:
+        # The uploader would send these afterwards and overwrite the fault
+        queued = store.queued_minutes_between(start, end)
+        if queued:
+            sys.exit(f"{queued} of these minutes are still waiting to be sent. Try again once they have gone.")
+        try:
+            Uploader(cfg).send_fault(cfg["mic_period"], start, end)
+        except RuntimeError as exc:
+            sys.exit(f"{exc}. Nothing was changed on the Pi; run the same command again.")
+        print("Marked on the server")
+    print(f"Marked {store.mark_fault(cfg['mic_period'], start, end)} minutes on the Pi.")
+    print("Now run rescore from the start of the fault, then restart the logger.")
+
+
 def _send_archive(cfg, args):
     from .uploader import Uploader
 
@@ -247,6 +281,13 @@ def main(argv=None):
     again.add_argument("--dry-run", action="store_true", help="only show what would change")
     again.add_argument("--local-only", action="store_true", help="change the Pi's minutes but not the server's")
     again.set_defaults(func=_rescore)
+
+    fault = commands.add_parser("mark-fault", help="mark past minutes as a mic fault, for good")
+    fault.add_argument("--from", dest="since", required=True, help="first faulty minute, as an ISO date or time")
+    fault.add_argument("--until", required=True, help="ISO time the mic was working again")
+    fault.add_argument("--dry-run", action="store_true", help="only show what would change")
+    fault.add_argument("--local-only", action="store_true", help="change the Pi's minutes but not the server's")
+    fault.set_defaults(func=_mark_fault)
 
     archive = commands.add_parser("send-archive", help="upload older readings from a JSON lines file")
     archive.add_argument("file")

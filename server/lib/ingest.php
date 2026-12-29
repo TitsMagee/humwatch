@@ -197,6 +197,15 @@ function handle_ingest(PDO $db, array $config, string $body, string $timestamp, 
     return [200, ['ok' => true, 'minutes' => count($minutes) - $rejected, 'rejected' => $rejected]];
 }
 
+// Tells the next rollup to rebuild from a minute whose scoring changed. Call inside a transaction.
+function redo_rollup_from(PDO $db, int $earliest): void
+{
+    $pending = $db->query("SELECT v FROM meta WHERE k = 'rescore_from' FOR UPDATE")->fetchColumn();
+    $from = $pending === false || $pending === '' ? $earliest : min((int) $pending, $earliest);
+    $db->prepare("INSERT INTO meta (k, v) VALUES ('rescore_from', ?) ON DUPLICATE KEY UPDATE v = VALUES(v)")
+        ->execute([(string) $from]);
+}
+
 // Minutes judged again on the logger with newer tone groups or baseline. Only the scoring
 // changes: the measured levels stay as they were sent. Minutes the server doesn't hold, and
 // faults, are left alone. The next rollup rebuilds runs and blocks from the earliest one.
@@ -256,10 +265,7 @@ function handle_rescore(PDO $db, array $config, string $body, string $timestamp,
             $earliest = $earliest === null ? $row['t'] : min($earliest, $row['t']);
         }
         if ($earliest !== null) {
-            $pending = $db->query("SELECT v FROM meta WHERE k = 'rescore_from' FOR UPDATE")->fetchColumn();
-            $from = $pending === false || $pending === '' ? $earliest : min((int) $pending, $earliest);
-            $db->prepare("INSERT INTO meta (k, v) VALUES ('rescore_from', ?) ON DUPLICATE KEY UPDATE v = VALUES(v)")
-                ->execute([(string) $from]);
+            redo_rollup_from($db, $earliest);
         }
         $db->commit();
     } catch (Throwable $error) {
@@ -267,6 +273,52 @@ function handle_rescore(PDO $db, array $config, string $body, string $timestamp,
         throw $error;
     }
     return [200, ['ok' => true, 'minutes' => $updated, 'rejected' => $rejected]];
+}
+
+// A mic fault someone found out about afterwards. The minutes from 'from' up to 'until' become
+// faults, which the chart and records leave out and re-scoring won't touch. Levels are kept.
+function handle_mark_fault(PDO $db, array $config, string $body, string $timestamp, string $signature, int $now): array
+{
+    if (strlen($body) > INGEST_MAX_BYTES) {
+        return [413, ['error' => 'too large']];
+    }
+    if (!signature_valid($config['ingest_secret'], $timestamp, $signature, $body, $now)) {
+        return [401, ['error' => 'bad signature']];
+    }
+    $data = json_decode($body, true);
+    $from = is_array($data) ? ($data['from'] ?? null) : null;
+    $until = is_array($data) ? ($data['until'] ?? null) : null;
+    if (
+        !is_array($data)
+        || !valid_mic_period($data['mic_period'] ?? null)
+        || !valid_time($from, $now)
+        || !valid_time($until, $now)
+        || $from >= $until
+    ) {
+        return [400, ['error' => 'bad range']];
+    }
+
+    $where = "mic_period = ? AND t >= ? AND t < ? AND state <> 'fault'";
+    $range = [$data['mic_period'], $from, $until];
+    $db->beginTransaction();
+    try {
+        $first = $db->prepare("SELECT MIN(t) FROM minutes WHERE $where");
+        $first->execute($range);
+        $earliest = $first->fetchColumn();
+        $update = $db->prepare(
+            "UPDATE minutes SET state = 'fault', fault = 'marked', provisional = 0, excess = NULL, wind = NULL,
+                groups_present = NULL, tones = '[]' WHERE $where"
+        );
+        $update->execute($range);
+        if ($earliest !== null && $earliest !== false) {
+            redo_rollup_from($db, (int) $earliest);
+        }
+        $db->commit();
+    } catch (Throwable $error) {
+        $db->rollBack();
+        throw $error;
+    }
+    return [200, ['ok' => true, 'minutes' => $update->rowCount()]];
 }
 
 // Only named fields ever reach the public file.

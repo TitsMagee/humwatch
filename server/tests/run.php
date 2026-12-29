@@ -309,5 +309,35 @@ run_rollup($db, $config, $start + 130 * 60);
 $runs = $db->query('SELECT state, ended_by FROM runs ORDER BY start_t')->fetchAll();
 check('re-scoring back joins the run again', count($runs) === 1 && $runs[0]['state'] === 'on' && $runs[0]['ended_by'] === null);
 
+// A mic fault found out about later
+function send_fault(PDO $db, array $config, array $range, int $now): array
+{
+    $body = (string) json_encode($range);
+    [$timestamp, $signature] = signed($config, $body, $now);
+    return handle_mark_fault($db, $config, $body, $timestamp, $signature, $now);
+}
+$later = $start + 130 * 60;
+$range = ['mic_period' => 'mic-1', 'from' => $start + 60 * 60, 'until' => $start + 100 * 60];
+check('marking a fault needs a signature', handle_mark_fault($db, $config, (string) json_encode($range), (string) $later, 'bad', $later)[0] === 401);
+foreach ([['until' => $start], ['until' => $later + 86400], ['from' => '1'], ['mic_period' => 'x y']] as $wrong) {
+    check('bad fault range refused: ' . json_encode($wrong), send_fault($db, $config, $wrong + $range, $later)[0] === 400);
+}
+check('another mic period is left alone', send_fault($db, $config, ['mic_period' => 'mic-2'] + $range, $later)[1]['minutes'] === 0
+    && meta_get($db, 'rescore_from') === '');
+[$status, $reply] = send_fault($db, $config, $range, $later);
+check('fault marked over the range', $status === 200 && $reply['minutes'] === 40
+    && (int) $db->query("SELECT COUNT(*) FROM minutes WHERE state = 'fault' AND fault = 'marked'")->fetchColumn() === 40);
+$minute = $db->query('SELECT l90, leq, excess, groups_present, tones FROM minutes WHERE t = ' . ($start + 70 * 60))->fetch();
+check('a marked minute keeps its level and loses its scoring', (float) $minute['l90'] === 34.0 && (float) $minute['leq'] === 42.0
+    && $minute['excess'] === null && $minute['groups_present'] === null && $minute['tones'] === '[]');
+check('marking sets where the rollup must redo', meta_get($db, 'rescore_from') === (string) ($start + 60 * 60));
+$history = run_rollup($db, $config, $later);
+$runs = $db->query('SELECT state, start_t, end_t, ended_by FROM runs ORDER BY start_t')->fetchAll();
+check('the fault splits the run', count($runs) === 3 && $runs[0]['state'] === 'on' && $runs[0]['ended_by'] === 'fault'
+    && (int) $runs[0]['end_t'] === $start + 59 * 60 && $runs[2]['state'] === 'on' && (int) $runs[2]['start_t'] === $start + 100 * 60);
+check('faulty levels leave the chart', $history['chart']['l90'][4] === null && $history['chart']['l90'][3] !== null);
+check('marking again changes nothing', send_fault($db, $config, $range, $later)[1]['minutes'] === 0 && meta_get($db, 'rescore_from') === '');
+check('re-scoring leaves a marked fault alone', send_rescore($db, $config, $running, $later)[1]['minutes'] === 0);
+
 echo $failures === 0 ? "All passed\n" : "$failures failed\n";
 exit($failures === 0 ? 0 : 1);

@@ -19,6 +19,7 @@ MAX_STOPPED_FRACTION = 0.10
 NEIGHBOUR_BINS = 81  # about 40 Hz at 0.5 Hz per bin
 MIN_STOP_MINUTES = 30
 MIN_INTERIM_MINUTES = 60
+CHUNK_MINUTES = 2000
 
 
 def read_windows(path):
@@ -43,6 +44,19 @@ def _inside(times, windows):
     return mask
 
 
+def _peaks(spectra_db, prominence_db):
+    """Which bins stand out from their neighbours, minute by minute.
+
+    Done in chunks: weeks of spectra filtered at once run a small Pi out of memory.
+    """
+    peaks = np.empty(spectra_db.shape, dtype=bool)
+    for start in range(0, len(spectra_db), CHUNK_MINUTES):
+        chunk = spectra_db[start:start + CHUNK_MINUTES]
+        floor = median_filter(chunk, size=(1, NEIGHBOUR_BINS), mode="nearest")
+        peaks[start:start + CHUNK_MINUTES] = chunk - floor >= prominence_db
+    return peaks
+
+
 def learn_groups(freqs, times, spectra_db, stops, prominence_db=6.0, margin_seconds=7200):
     """Find tone groups: frequent while running, rare while stopped.
 
@@ -57,8 +71,7 @@ def learn_groups(freqs, times, spectra_db, stops, prominence_db=6.0, margin_seco
     if not running.any():
         raise ValueError("no running minutes away from the stops")
 
-    floor = median_filter(spectra_db, size=(1, NEIGHBOUR_BINS), mode="nearest")
-    peaks = spectra_db - floor >= prominence_db
+    peaks = _peaks(spectra_db, prominence_db)
 
     edges = np.arange(freqs[0], freqs[-1] + BIN_HZ, BIN_HZ)
     which = np.minimum(np.digitize(freqs, edges) - 1, len(edges) - 2)

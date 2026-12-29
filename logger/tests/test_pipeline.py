@@ -273,6 +273,13 @@ def test_learn_finds_tones_that_stop_with_the_source(cfg):
     assert not any(low <= 200 <= high for low, high in flat)
 
 
+def test_peaks_do_not_depend_on_the_chunk_size(monkeypatch):
+    spectra = np.random.default_rng(1).normal(-80, 5, (25, 200))
+    whole = learn._peaks(spectra, 6.0)
+    monkeypatch.setattr(learn, "CHUNK_MINUTES", 7)
+    assert whole.any() and np.array_equal(learn._peaks(spectra, 6.0), whole)
+
+
 def test_learn_refuses_too_little_stop_data(cfg):
     freqs = Analyzer(cfg).band_freqs
     times = np.arange(0, 86400, 60, dtype=float)

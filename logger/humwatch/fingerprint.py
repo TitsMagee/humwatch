@@ -79,24 +79,54 @@ class ToneMeter:
         self.groups = [tuple(group) for group in section["tone_groups"]]
         self.excess_db = float(section["excess_db"])
         self.prominence_db = float(section["prominence_db"])
+        self.interference = []
+        for source in section["interference"]:
+            markers = [
+                np.flatnonzero((self.freqs >= low) & (self.freqs <= high)) for low, high in source["marker_hz"]
+            ]
+            ignored = {
+                group
+                for group in self.groups
+                if any(low <= group[1] and group[0] <= high for low, high in source["ignore_hz"])
+            }
+            self.interference.append((markers, int(source["min_markers"]), float(source["prominence_db"]), ignored))
         self.baseline = baseline
         if baseline is not None and len(baseline.freqs) != len(self.freqs):
             raise ValueError("baseline was captured with a different band or sample rate")
 
+    def _peak(self, spectrum_db, bins):
+        """The strongest of these bins, and how far it stands above its neighbours (None if it has none)."""
+        peak = int(bins[np.argmax(spectrum_db[bins])])
+        distance = np.abs(self.freqs - self.freqs[peak])
+        around = spectrum_db[(distance <= NEIGHBOUR_HZ) & (distance > GUARD_HZ)]
+        return peak, float(spectrum_db[peak]) - float(np.median(around)) if around.size else None
+
+    def _ignored_groups(self, spectrum_db):
+        """Tone groups another source, such as church bells, could be making in this minute.
+
+        It is recognised by tones of its own that the monitored source doesn't make.
+        """
+        ignored = set()
+        for markers, needed, prominence_db, groups in self.interference:
+            found = 0
+            for bins in markers:
+                _, prominence = self._peak(spectrum_db, bins)
+                found += prominence is not None and prominence >= prominence_db
+            if found >= needed:
+                ignored |= groups
+        return ignored
+
     def measure(self, spectrum_db):
         """One entry per tone group for a minute's median spectrum in dB."""
+        ignored = self._ignored_groups(spectrum_db)
         tones = []
         for low, high in self.groups:
             inside = np.flatnonzero(
                 (self.freqs >= low - SEARCH_MARGIN_HZ) & (self.freqs <= high + SEARCH_MARGIN_HZ)
             )
-            peak = int(inside[np.argmax(spectrum_db[inside])])
+            peak, prominence = self._peak(spectrum_db, inside)
             freq = float(self.freqs[peak])
             level = float(spectrum_db[peak])
-
-            distance = np.abs(self.freqs - freq)
-            around = spectrum_db[(distance <= NEIGHBOUR_HZ) & (distance > GUARD_HZ)]
-            prominence = level - float(np.median(around)) if around.size else None
 
             excess = None
             if self.baseline is not None:
@@ -106,7 +136,8 @@ class ToneMeter:
             # prominence alone fired on a dead mic, so a tone needs both. With no
             # baseline nothing counts as present.
             present = (
-                excess is not None
+                (low, high) not in ignored
+                and excess is not None
                 and prominence is not None
                 and excess >= self.excess_db
                 and prominence >= self.prominence_db

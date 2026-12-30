@@ -38,7 +38,9 @@
     "_comment": "Tone groups in Hz, from 'humwatch learn'. Each group is the frequency range one tone drifts within.",
     "tone_groups": [],
     "excess_db": 8.0,
-    "prominence_db": 6.0
+    "prominence_db": 6.0,
+    "interference": [],
+    "_interference_comment": "Other sources that share some of the tones, e.g. {\"name\": \"church bells\", \"marker_hz\": [[294.5, 296.5], [313.5, 315.5]], \"min_markers\": 2, \"prominence_db\": 8, \"ignore_hz\": [[220, 224]]}. When min_markers of the marker tones stand out in a minute, tone groups overlapping ignore_hz don't count in it. Markers must be tones your source doesn't make."
   },
 
   "detector": {

@@ -46,6 +46,8 @@ The pulse is logged and published, but it isn't yet part of deciding ON or OFF: 
 
 **A tone is present** in a minute when its group's peak in the median spectrum is at least `excess_db` above the stopped baseline and at least `prominence_db` above neighbouring frequencies. Both are needed: excess alone fires when everything gets louder, and prominence alone fired on a dead mic.
 
+**Another source can share tones.** At the development site, church bells made two of the mill's tones and switched the detector to ON during a stop. `fingerprint.interference` lists such sources by marker tones the monitored source doesn't make. When enough markers stand out in a minute, the shared tone groups don't count as present in it, and the other groups still do. A shared tone with no markers beside it still counts.
+
 **A minute counts** when at least `min_groups` tone groups are present. Individual tones drift over weeks, so the rule relies on the set rather than any one tone.
 
 **The state** comes from the trailing `window_minutes`:

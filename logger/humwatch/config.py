@@ -9,7 +9,7 @@ DEFAULTS = {
     "analysis": {"band_hz": [30, 450], "wide_hz": [500, 5000], "sub_hz": [5, 25]},
     "hiss": {"band_hz": [3000, 12000], "pulse_hz": [3, 8], "pulse_db": 6.0},
     "calibration": {"file": "", "spl_offset_db": None},
-    "fingerprint": {"tone_groups": [], "excess_db": 8.0, "prominence_db": 6.0},
+    "fingerprint": {"tone_groups": [], "excess_db": 8.0, "prominence_db": 6.0, "interference": []},
     "detector": {
         "window_minutes": 15,
         "min_groups": 2,
@@ -72,6 +72,30 @@ def _check_range(name, pair):
         raise ConfigError(f"{name} must be [low, high] in Hz, got {pair}")
 
 
+def _check_interference(source, tone_groups, band):
+    name = source.get("name")
+    if not isinstance(name, str) or not name:
+        raise ConfigError("each fingerprint.interference entry needs a name")
+    for key in ("marker_hz", "ignore_hz"):
+        if not source.get(key):
+            raise ConfigError(f"interference {name} needs {key}")
+        for pair in source[key]:
+            _check_range(f"interference {name} {key}", pair)
+    for low, high in source["marker_hz"]:
+        if low < band[0] or high > band[1] or high - low < 1:
+            raise ConfigError(f"interference {name} marker {[low, high]} must be at least 1 Hz wide and inside {band}")
+    for low, high in source["ignore_hz"]:
+        # A range that matches nothing is a typo, or left over from an older tone list
+        if not any(low <= group[1] and group[0] <= high for group in tone_groups):
+            raise ConfigError(f"interference {name} ignore_hz {[low, high]} matches no tone group")
+    needed = source.get("min_markers")
+    if type(needed) is not int or not 1 <= needed <= len(source["marker_hz"]):
+        raise ConfigError(f"interference {name} min_markers must be from 1 to the number of markers")
+    prominence = source.get("prominence_db")
+    if not isinstance(prominence, (int, float)) or prominence <= 0:
+        raise ConfigError(f"interference {name} needs a positive prominence_db")
+
+
 def validate(cfg):
     if not cfg["mic_period"]:
         raise ConfigError("mic_period must be set")
@@ -91,6 +115,8 @@ def validate(cfg):
         _check_range("fingerprint.tone_groups entry", group)
         if group[0] < band[0] or group[1] > band[1]:
             raise ConfigError(f"tone group {group} is outside band_hz {band}")
+    for source in cfg["fingerprint"]["interference"]:
+        _check_interference(source, cfg["fingerprint"]["tone_groups"], band)
     det = cfg["detector"]
     if not 0 <= det["off_fraction"] < det["on_fraction"] <= 1:
         raise ConfigError("detector needs 0 <= off_fraction < on_fraction <= 1")

@@ -15,7 +15,7 @@ DEFAULTS = {
         "min_groups": 2,
         "on_fraction": 0.5,
         "off_fraction": 0.15,
-        "off_level_drop_db": 3.0,
+        "off_level_drop_db": 2.0,
         "reference_days": 7,
         "validated": False,
     },

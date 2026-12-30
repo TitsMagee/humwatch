@@ -150,5 +150,6 @@ Clips can capture voices. They're off by default, down-sampled, kept out of the 
 
 - Sources with no stops: is a reference recording from a similar quiet location good enough?
 - The wind flag has never been tested against measured wind.
+- `off_level_drop_db` was lowered from 3 to 2 dB in December 2026: at the development site a confirmed stop sat only about 2.3 dB under the usual level, so ON never cleared.
 - `off_level_drop_db` and the tone thresholds may well need changing per site.
 - Other mains frequencies and wider bands are configurable, but untested.

@@ -34,6 +34,14 @@ def test_tones_gone_without_level_drop_stays_on(cfg):
     assert feed(detector, 0, 44.0) == ON
 
 
+def test_a_drop_just_over_two_db_is_enough(cfg):
+    # The Christmas 2026 stop sat about 2.3 dB under the usual level
+    detector = Detector(cfg)
+    feed(detector, 5, 45.0)
+    assert feed(detector, 0, 43.1) == ON
+    assert feed(detector, 0, 42.7) == OFF
+
+
 def test_no_off_without_a_reference_level(cfg):
     detector = Detector(cfg)
     feed(detector, 5, 45.0)

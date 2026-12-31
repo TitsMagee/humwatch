@@ -63,7 +63,7 @@ class Uploader(threading.Thread):
             },
         )
         with urllib.request.urlopen(request, timeout=self.timeout) as response:
-            return response.status
+            return response.read()
 
     def send_once(self, store):
         """Send one batch and any waiting clips. Raises if the server can't be reached."""
@@ -164,6 +164,25 @@ class Uploader(threading.Thread):
             raise RuntimeError(f"server refused the fault: {exc.code}{hint}") from exc
         except (urllib.error.URLError, OSError) as exc:
             raise RuntimeError(f"could not reach the server: {exc}") from exc
+
+    def send_unmark(self, mic_period, start, end, dry_run=False):
+        """Undo faults marked by hand. Returns the times in the range that are not faults afterwards.
+
+        Only the server knows which faults were marked and which the logger caught itself.
+        Repeating it gives the same answer, so a run cut short can simply be run again.
+        """
+        body = json.dumps(
+            {"mic_period": mic_period, "from": int(start), "until": int(end), "dry_run": dry_run}
+        ).encode()
+        try:
+            return json.loads(self._post("/api/unmark-fault.php", body, "application/json"))["times"]
+        except urllib.error.HTTPError as exc:
+            hint = " (is unmark-fault.php on the server yet?)" if exc.code == 404 else ""
+            raise RuntimeError(f"server refused to unmark: {exc.code}{hint}") from exc
+        except (urllib.error.URLError, OSError) as exc:
+            raise RuntimeError(f"could not reach the server: {exc}") from exc
+        except (ValueError, KeyError, TypeError) as exc:
+            raise RuntimeError("the server's reply made no sense") from exc
 
     def run(self):
         store = Store(self.data_dir)

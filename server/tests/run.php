@@ -339,5 +339,33 @@ check('faulty levels leave the chart', $history['chart']['l90'][4] === null && $
 check('marking again changes nothing', send_fault($db, $config, $range, $later)[1]['minutes'] === 0 && meta_get($db, 'rescore_from') === '');
 check('re-scoring leaves a marked fault alone', send_rescore($db, $config, $running, $later)[1]['minutes'] === 0);
 
+// Undoing it
+function send_unmark(PDO $db, array $config, array $range, int $now): array
+{
+    $body = (string) json_encode($range);
+    [$timestamp, $signature] = signed($config, $body, $now);
+    return handle_unmark_fault($db, $config, $body, $timestamp, $signature, $now);
+}
+$real = $start + 80 * 60;
+$db->exec("UPDATE minutes SET fault = 'below_floor' WHERE t = $real");
+$db->exec('UPDATE minutes SET l90 = NULL WHERE t = ' . ($real + 60));
+check('unmarking needs a signature', handle_unmark_fault($db, $config, (string) json_encode($range), (string) $later, 'bad', $later)[0] === 401);
+check('unmarking refuses a bad range', send_unmark($db, $config, ['until' => $start] + $range, $later)[0] === 400);
+check('unmarking refuses a very long range', send_unmark($db, $config, ['from' => $later - 40 * 86400] + $range, $later)[0] === 400);
+$dry = send_unmark($db, $config, ['dry_run' => true] + $range, $later);
+$marked = "SELECT COUNT(*) FROM minutes WHERE fault = 'marked'";
+check('a dry run lists the minutes and changes nothing', count($dry[1]['times']) === 38 && (int) $db->query($marked)->fetchColumn() === 39
+    && meta_get($db, 'rescore_from') === '');
+$undone = send_unmark($db, $config, $range, $later);
+check('unmarking gives the same list', $undone[1]['times'] === $dry[1]['times'] && !in_array($real, $undone[1]['times'], true));
+$minute = $db->query('SELECT state, fault, l90 FROM minutes WHERE t = ' . ($start + 70 * 60))->fetch();
+check('an unmarked minute waits to be scored', $minute['state'] === 'unknown' && $minute['fault'] === null && (float) $minute['l90'] === 34.0);
+$minute = $db->query("SELECT state, fault FROM minutes WHERE t = $real")->fetch();
+check('a fault the logger caught stays', $minute['state'] === 'fault' && $minute['fault'] === 'below_floor');
+check('unmarking sets where the rollup must redo', meta_get($db, 'rescore_from') === (string) ($start + 60 * 60));
+run_rollup($db, $config, $later);
+check('unmarking again repeats the list and redoes nothing', send_unmark($db, $config, $range, $later)[1]['times'] === $undone[1]['times']
+    && meta_get($db, 'rescore_from') === '');
+
 echo $failures === 0 ? "All passed\n" : "$failures failed\n";
 exit($failures === 0 ? 0 : 1);

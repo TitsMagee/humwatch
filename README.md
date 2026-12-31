@@ -92,7 +92,10 @@ humwatch --config config.json mark-fault --from 2026-11-30T02:00 --until 2026-11
 humwatch --config config.json mark-fault --from 2026-11-30T02:00 --until 2026-11-30T23:00
 ```
 
-It marks the server first and then the Pi. The page's runs, chart and records then leave those minutes out, and so do `learn`, `baseline` and `rescore`. **There is no undo command**, so check the dry run first. Afterwards run `rescore` from the start of the fault, because the minutes after it were judged using the faulty ones, and restart the logger. The server needs `api/mark-fault.php` and the updated `lib/` files first.
+It marks the server first and then the Pi. The page's runs, chart and records then leave those minutes out, and so do `learn`, `baseline` and `rescore`. Afterwards run `rescore` from the start of the fault, because the minutes after it were judged using the faulty ones, and restart the logger. The server needs `api/mark-fault.php` and the updated `lib/` files first.
+
+To undo it, use `unmark-fault` with the same `--from` and `--until`, or part of that range. Faults the logger caught itself stay. The minutes read as unknown until you run `rescore` from the start of the range, so do that next, then restart the logger. The server needs `api/unmark-fault.php` first.
+
 
 ### Changing the hum band
 

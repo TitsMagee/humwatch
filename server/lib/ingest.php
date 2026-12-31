@@ -12,6 +12,7 @@ const EVENT_KINDS = ['wide', 'band', 'tone'];
 // live.json carries this much of the latest minutes, so the page's chart is current
 // between rollups. It needs to outlast the rollup's interval with room to spare.
 const LIVE_RECENT_SECONDS = 5400;
+const UNMARK_MAX_SECONDS = 31 * 86400;
 
 function signature_valid(string $secret, string $timestamp, string $signature, string $body, int $now): bool
 {
@@ -275,15 +276,14 @@ function handle_rescore(PDO $db, array $config, string $body, string $timestamp,
     return [200, ['ok' => true, 'minutes' => $updated, 'rejected' => $rejected]];
 }
 
-// A mic fault someone found out about afterwards. The minutes from 'from' up to 'until' become
-// faults, which the chart and records leave out and re-scoring won't touch. Levels are kept.
-function handle_mark_fault(PDO $db, array $config, string $body, string $timestamp, string $signature, int $now): array
+// Checks a signed request about a range of minutes. Returns [error reply or null, the request].
+function fault_request(array $config, string $body, string $timestamp, string $signature, int $now): array
 {
     if (strlen($body) > INGEST_MAX_BYTES) {
-        return [413, ['error' => 'too large']];
+        return [[413, ['error' => 'too large']], []];
     }
     if (!signature_valid($config['ingest_secret'], $timestamp, $signature, $body, $now)) {
-        return [401, ['error' => 'bad signature']];
+        return [[401, ['error' => 'bad signature']], []];
     }
     $data = json_decode($body, true);
     $from = is_array($data) ? ($data['from'] ?? null) : null;
@@ -295,11 +295,22 @@ function handle_mark_fault(PDO $db, array $config, string $body, string $timesta
         || !valid_time($until, $now)
         || $from >= $until
     ) {
-        return [400, ['error' => 'bad range']];
+        return [[400, ['error' => 'bad range']], []];
+    }
+    return [null, $data];
+}
+
+// A mic fault someone found out about afterwards. The minutes from 'from' up to 'until' become
+// faults, which the chart and records leave out and re-scoring won't touch. Levels are kept.
+function handle_mark_fault(PDO $db, array $config, string $body, string $timestamp, string $signature, int $now): array
+{
+    [$refused, $data] = fault_request($config, $body, $timestamp, $signature, $now);
+    if ($refused !== null) {
+        return $refused;
     }
 
     $where = "mic_period = ? AND t >= ? AND t < ? AND state <> 'fault'";
-    $range = [$data['mic_period'], $from, $until];
+    $range = [$data['mic_period'], $data['from'], $data['until']];
     $db->beginTransaction();
     try {
         $first = $db->prepare("SELECT MIN(t) FROM minutes WHERE $where");
@@ -319,6 +330,44 @@ function handle_mark_fault(PDO $db, array $config, string $body, string $timesta
         throw $error;
     }
     return [200, ['ok' => true, 'minutes' => $update->rowCount()]];
+}
+
+// Undoes a fault marked by hand. Faults the logger caught itself stay. The minutes read
+// 'unknown' until the logger re-scores them. The reply lists every minute in the range that
+// is a reading and not a fault, so the logger can match it even if it missed an earlier reply.
+function handle_unmark_fault(PDO $db, array $config, string $body, string $timestamp, string $signature, int $now): array
+{
+    [$refused, $data] = fault_request($config, $body, $timestamp, $signature, $now);
+    if ($refused !== null) {
+        return $refused;
+    }
+    if ($data['until'] - $data['from'] > UNMARK_MAX_SECONDS) {
+        return [400, ['error' => 'range too long']];
+    }
+    $where = 'mic_period = ? AND t >= ? AND t < ? AND l90 IS NOT NULL';
+    $range = [$data['mic_period'], $data['from'], $data['until']];
+    $readable = $db->prepare("SELECT t FROM minutes WHERE $where AND (state <> 'fault' OR fault = 'marked') ORDER BY t");
+    $readable->execute($range);
+    $times = array_map('intval', $readable->fetchAll(PDO::FETCH_COLUMN));
+    if (($data['dry_run'] ?? false) === true) {
+        return [200, ['ok' => true, 'times' => $times]];
+    }
+
+    $db->beginTransaction();
+    try {
+        $first = $db->prepare("SELECT MIN(t) FROM minutes WHERE $where AND fault = 'marked'");
+        $first->execute($range);
+        $earliest = $first->fetchColumn();
+        $db->prepare("UPDATE minutes SET state = 'unknown', fault = NULL WHERE $where AND fault = 'marked'")->execute($range);
+        if ($earliest !== null && $earliest !== false) {
+            redo_rollup_from($db, (int) $earliest);
+        }
+        $db->commit();
+    } catch (Throwable $error) {
+        $db->rollBack();
+        throw $error;
+    }
+    return [200, ['ok' => true, 'times' => $times]];
 }
 
 // Only named fields ever reach the public file.

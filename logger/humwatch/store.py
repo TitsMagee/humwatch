@@ -80,6 +80,19 @@ class Store:
                 (mic_period, int(start), int(end)),
             ).rowcount
 
+    def unmark_fault(self, mic_period, times):
+        """Turn these minutes from faults back into readings to re-score. Returns minutes changed.
+
+        groups_present only has to be a number here: it is what tells rescore that a
+        minute has a usable reading, and rescore then replaces it.
+        """
+        with self.db:
+            return self.db.executemany(
+                "UPDATE minutes SET state='unknown', groups_present=0 "
+                "WHERE mic_period=? AND t=? AND state='fault' AND l90 IS NOT NULL",
+                [(mic_period, int(t)) for t in times],
+            ).rowcount
+
     def queued_minutes_between(self, start, end):
         """How many minutes in a range are still waiting to be sent."""
         rows = self.db.execute("SELECT body FROM outbox WHERE kind='minute'")

@@ -13,6 +13,20 @@ CLIPPING = "clipping"
 INTERIM_STOP_ALLOWANCE_DB = 10.0
 
 
+def level_fault(cfg, l90, baseline=None):
+    """Return a fault reason for a level too low to be a working mic, or None."""
+    health = cfg["health"]
+    if l90 < float(health["floor_db"]):
+        return BELOW_FLOOR
+    if baseline is not None:
+        allowance = float(health["below_baseline_db"])
+        if baseline.interim:
+            allowance += INTERIM_STOP_ALLOWANCE_DB
+        if l90 < baseline.band_l90_db - allowance:
+            return BELOW_BASELINE
+    return None
+
+
 def check(cfg, minute, baseline=None):
     """Return a fault reason for a minute's summary, or None."""
     health = cfg["health"]
@@ -22,12 +36,4 @@ def check(cfg, minute, baseline=None):
         return SILENCE
     if minute.clip_fraction > float(health["clip_fraction"]):
         return CLIPPING
-    if minute.l90 < float(health["floor_db"]):
-        return BELOW_FLOOR
-    if baseline is not None:
-        allowance = float(health["below_baseline_db"])
-        if baseline.interim:
-            allowance += INTERIM_STOP_ALLOWANCE_DB
-        if minute.l90 < baseline.band_l90_db - allowance:
-            return BELOW_BASELINE
-    return None
+    return level_fault(cfg, minute.l90, baseline)

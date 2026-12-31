@@ -11,7 +11,7 @@ from datetime import datetime
 
 import numpy as np
 
-from . import calibration, learn
+from . import calibration, health, learn
 from .config import load
 from .fingerprint import ToneMeter, load_baseline, save_baseline
 from .spectrum import Analyzer
@@ -237,6 +237,38 @@ def _mark_fault(cfg, args):
     print("Now run rescore from the start of the fault, then restart the logger.")
 
 
+def _unmark_fault(cfg, args):
+    from .uploader import Uploader
+
+    start, end = _when(args.since), _when(args.until)
+    if not start < end:
+        sys.exit("--from must be before --until")
+    store = Store(cfg["paths"]["data_dir"])
+    period = cfg["mic_period"]
+    faults = {row[0]: row[1] for row in store.minutes_between(period, start, end) if row[4] == "fault"}
+    if not faults:
+        sys.exit("No faulty minutes for this mic period in that range")
+    if args.local_only or not cfg["upload"]["url"]:
+        # With no server to say which were marked by hand, leave any the level alone shows were real
+        print("Not asking the server: going by level alone")
+        baseline = load_baseline(cfg["paths"]["baseline"], period)
+        times = [t for t, l90 in faults.items() if l90 is not None and not health.level_fault(cfg, l90, baseline)]
+    else:
+        try:
+            readable = set(Uploader(cfg).send_unmark(period, start, end, args.dry_run))
+        except RuntimeError as exc:
+            sys.exit(f"{exc}. Nothing was changed on the Pi; run the same command again.")
+        times = [t for t in faults if t in readable]
+    print(f"{len(faults)} faulty minutes, {_clock(start)} up to {_clock(end)}")
+    print(f"  marked by hand, to undo       {len(times)}")
+    print(f"  caught by the logger, to keep {len(faults) - len(times)}")
+    if args.dry_run:
+        print("Dry run: nothing changed")
+        return
+    print(f"Unmarked {store.unmark_fault(period, times)} minutes on the Pi.")
+    print("They read 'unknown' until you run rescore from the start of the range. Then restart the logger.")
+
+
 def _send_archive(cfg, args):
     from .uploader import Uploader
 
@@ -282,12 +314,19 @@ def main(argv=None):
     again.add_argument("--local-only", action="store_true", help="change the Pi's minutes but not the server's")
     again.set_defaults(func=_rescore)
 
-    fault = commands.add_parser("mark-fault", help="mark past minutes as a mic fault, for good")
+    fault = commands.add_parser("mark-fault", help="mark past minutes as a mic fault")
     fault.add_argument("--from", dest="since", required=True, help="first faulty minute, as an ISO date or time")
     fault.add_argument("--until", required=True, help="ISO time the mic was working again")
     fault.add_argument("--dry-run", action="store_true", help="only show what would change")
     fault.add_argument("--local-only", action="store_true", help="change the Pi's minutes but not the server's")
     fault.set_defaults(func=_mark_fault)
+
+    unmark = commands.add_parser("unmark-fault", help="undo mark-fault, keeping faults the logger caught itself")
+    unmark.add_argument("--from", dest="since", required=True, help="first minute to undo, as an ISO date or time")
+    unmark.add_argument("--until", required=True, help="stop before this ISO time")
+    unmark.add_argument("--dry-run", action="store_true", help="only show what would change")
+    unmark.add_argument("--local-only", action="store_true", help="change the Pi's minutes but not the server's")
+    unmark.set_defaults(func=_unmark_fault)
 
     archive = commands.add_parser("send-archive", help="upload older readings from a JSON lines file")
     archive.add_argument("file")

@@ -14,6 +14,7 @@ import numpy as np
 from . import calibration, health, learn
 from .config import load
 from .fingerprint import ToneMeter, load_baseline, save_baseline
+from .mains import MainsFilter, MainsMeter, spells
 from .spectrum import Analyzer
 from .store import Store
 
@@ -68,9 +69,50 @@ def _baseline(cfg, args):
     if not len(times):
         sys.exit("No logged spectra for this mic period yet")
     minutes = store.minutes_between(cfg["mic_period"], times[0], times[-1] + 60)
-    baseline = learn.build_baseline(cfg["mic_period"], Analyzer(cfg).band_freqs, times, spectra, minutes, stops)
+    freqs = Analyzer(cfg).band_freqs
+    if cfg["mains"]["enabled"]:
+        minutes = _without_extra_mains(cfg, freqs, times, spectra, minutes)
+    baseline = learn.build_baseline(cfg["mic_period"], freqs, times, spectra, minutes, stops)
     save_baseline(cfg["paths"]["baseline"], baseline)
     print(f"Saved baseline: band L90 {baseline.band_l90_db:.1f} dB")
+
+
+def _without_extra_mains(cfg, freqs, times, spectra, minutes):
+    """The same minute rows with their levels corrected, as the logger publishes them."""
+    mains = MainsFilter(cfg, freqs)
+    lines = {}
+    for start in range(0, len(times), learn.CHUNK_MINUTES):
+        part = slice(start, start + learn.CHUNK_MINUTES)
+        powers, _ = mains.meter.measure(10 ** (spectra[part] / 10))
+        lines.update(zip(times[part].tolist(), powers))
+    return [
+        (row[0], mains.correct(row[1], lines[row[0]]), *row[2:]) if row[1] is not None and row[0] in lines else row
+        for row in minutes
+    ]
+
+
+def _mains(cfg, args):
+    freqs = Analyzer(cfg).band_freqs
+    meter = MainsMeter(float(cfg["mains"]["hz"]), freqs)
+    store = Store(cfg["paths"]["data_dir"])
+    times, levels = [], []
+    for part, spectra in store.iter_spectra(cfg["mic_period"], len(freqs), time.time() - args.days * 86400):
+        times.append(part)
+        levels.append(meter.measure_db(spectra)[0])
+    if not times:
+        sys.exit("No logged spectra for this mic period yet")
+    times, levels = np.concatenate(times), np.concatenate(levels)
+    measured = float(np.median(levels))
+    normal = cfg["mains"]["normal_db"]
+    print(f"Mains hum over {len(times)} minutes: median {measured:.1f} dB, "
+          f"middle 90% {np.percentile(levels, 5):.1f} to {np.percentile(levels, 95):.1f} dB")
+    if normal is None:
+        normal = round(measured, 1)
+        print(f'No mains.normal_db set. If the lead was sound for most of this time, use "normal_db": {normal}')
+    print(f"Spells {args.alert_db:g} dB or more above normal ({normal:g} dB):")
+    print("start,end,peak_db_above_normal")
+    for start, end, peak in spells(times, levels - normal, args.alert_db):
+        print(f"{_clock(start)},{_clock(end)},{peak:.1f}")
 
 
 def _interim_baseline(cfg, args):
@@ -327,6 +369,11 @@ def main(argv=None):
     unmark.add_argument("--dry-run", action="store_true", help="only show what would change")
     unmark.add_argument("--local-only", action="store_true", help="change the Pi's minutes but not the server's")
     unmark.set_defaults(func=_unmark_fault)
+
+    mains = commands.add_parser("mains", help="measure mains hum picked up by the mic lead, and list when it rose")
+    mains.add_argument("--days", type=float, default=30, help="how far back to look")
+    mains.add_argument("--alert-db", type=float, default=2.5, help="list spells this far above normal")
+    mains.set_defaults(func=_mains)
 
     archive = commands.add_parser("send-archive", help="upload older readings from a JSON lines file")
     archive.add_argument("file")

@@ -367,5 +367,23 @@ run_rollup($db, $config, $later);
 check('unmarking again repeats the list and redoes nothing', send_unmark($db, $config, $range, $later)[1]['times'] === $undone[1]['times']
     && meta_get($db, 'rescore_from') === '');
 
+// Mains hum taken out of a level
+$fixed = array_map(fn($row) => ['l90' => 31.5, 'mains_cut' => 2.5, 'mains_over' => 4.0] + $row, $running);
+check('unmarked minutes can be re-scored', send_rescore($db, $config, $fixed, $later)[1]['minutes'] === 38);
+$minute = $db->query('SELECT state, l90, leq, mains_cut, mains_over FROM minutes WHERE t = ' . ($start + 70 * 60))->fetch();
+check('a re-score can correct the level', $minute['state'] === 'on' && (float) $minute['l90'] === 31.5 && (float) $minute['leq'] === 42.0
+    && (float) $minute['mains_cut'] === 2.5 && (float) $minute['mains_over'] === 4.0);
+$history = run_rollup($db, $config, $later);
+check('the chart says levels were corrected', $history['chart']['corrected'] === true);
+send_rescore($db, $config, array_map(fn($row) => ['l90' => null] + $row, $running), $later);
+check('a re-score with no level keeps the one there', (float) $db->query('SELECT l90 FROM minutes WHERE t = ' . ($start + 70 * 60))->fetchColumn() === 31.5);
+check('with no correction nothing is claimed', run_rollup($db, $config, $later)['chart']['corrected'] === false);
+send($db, $config, ['live' => ['t' => $now, 'state' => 'on', 'tones' => [], 'mains_cut' => 0.6]], $now);
+$live = json_decode((string) file_get_contents($temp . '/data/live.json'), true);
+check('the live file says it was corrected, not by how much', $live['corrected'] === true && !isset($live['mains_cut']));
+send($db, $config, ['live' => ['t' => $now, 'state' => 'on', 'tones' => [], 'mains_cut' => 0.2]], $now);
+$live = json_decode((string) file_get_contents($temp . '/data/live.json'), true);
+check('a tiny correction goes unmentioned', $live['corrected'] === false);
+
 echo $failures === 0 ? "All passed\n" : "$failures failed\n";
 exit($failures === 0 ? 0 : 1);

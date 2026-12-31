@@ -6,7 +6,7 @@ import { beatPairs, envelope, wobbleSentence } from "../public/assets/wobble.js"
 import { humOnlyLevels, mixLevels, toneAmplitudes, tonesExplainLevel } from "../public/assets/audio.js";
 import {
   aboveByPart, backgroundAt, backgroundNote, chartPoints, currentRun, duration, figures, hasBackground, hasReadings, isNight, liveAbove, withRecent, hissNote,
-  longestRun, penaltyNote, ratedLevel, readoutLabel, readoutValue, REFERENCE_LEVELS, runningShare, TONE_PENALTIES, signedDb, status, strongestTone,
+  longestRun, penaltyNote, ratedLevel, readoutLabel, readoutNote, readoutValue, REFERENCE_LEVELS, runningShare, TONE_PENALTIES, signedDb, status, strongestTone,
 } from "../public/assets/format.js";
 
 const NOW = 1800000000;
@@ -416,4 +416,12 @@ test("the hiss is mentioned only while it is pulsing", () => {
   assert.equal(hissNote({ pulsing: false, hz: 7, db: 1 }), null);
   assert.equal(hissNote(null), null);
   assert.equal(hissNote({ pulsing: true, hz: null }), null);
+});
+
+test("levels with mains hum taken out say so, and others don't", () => {
+  const above = { db: 5, background: null };
+  assert.match(readoutNote(above, "the mill", true), /cable has been subtracted from this reading\.$/);
+  assert.doesNotMatch(readoutNote(above, "the mill"), /subtracted/);
+  assert.match(backgroundNote(chart({ corrected: true }), "the mill"), /subtracted from some of them\.$/);
+  assert.doesNotMatch(backgroundNote(chart(), "the mill"), /subtracted/);
 });

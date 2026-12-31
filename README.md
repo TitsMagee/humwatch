@@ -46,6 +46,8 @@ venv/bin/humwatch run
 5. Copy `config.example.php` to `config.php` in the private folder and fill it in. Set `public_data_dir` to the `data` folder in your web root, and `timezone` to the site's time zone, which decides day and night on the chart.
 6. Add a cron job every 5 minutes: `php /home/ACCOUNT/humwatch/cron/rollup.php`
 
+If your database was created before January 2027, run `server/migrations/2026-12-mains.sql` on it once, before copying the new server files, to add the mains hum columns.
+
 If your database was created before November 2026, run `server/migrations/2026-11-hiss.sql` on it once, before updating the logger, to add the hiss columns.
 
 To preview the page without any data, add `?demo=on` to its address. Replace `on` with `off`, `unknown`, `fault`, `stale` or `none` to see the other states, or `bare` to see the chart before there's a background to compare with.
@@ -81,7 +83,7 @@ humwatch --config config.json rescore --since 2026-11-30 --dry-run
 humwatch --config config.json rescore --since 2026-11-30
 ```
 
-The dry run shows how many minutes would change state. The real run sends the new scoring to the server and then updates the Pi. The server changes only the states, tones and excess of minutes it already holds, and its next rollup rebuilds the runs and the chart from the earliest re-scored minute. Measured levels never change. Only minutes whose spectra are still saved can be re-scored, and faults stay faults. Restart the logger afterwards so its detector starts from the new states. Running it again is harmless. The server needs `api/rescore.php` and the updated `lib/` files first.
+The dry run shows how many minutes would change state. The real run sends the new scoring to the server and then updates the Pi. The server changes only the states, tones and excess of minutes it already holds, and its next rollup rebuilds the runs and the chart from the earliest re-scored minute. Measured levels don't change, unless mains hum is being subtracted (see below). Only minutes whose spectra are still saved can be re-scored, and faults stay faults. Restart the logger afterwards so its detector starts from the new states. Running it again is harmless. The server needs `api/rescore.php` and the updated `lib/` files first.
 
 ### Marking a mic fault afterwards
 
@@ -95,6 +97,18 @@ humwatch --config config.json mark-fault --from 2026-11-30T02:00 --until 2026-11
 It marks the server first and then the Pi. The page's runs, chart and records then leave those minutes out, and so do `learn`, `baseline` and `rescore`. Afterwards run `rescore` from the start of the fault, because the minutes after it were judged using the faulty ones, and restart the logger. The server needs `api/mark-fault.php` and the updated `lib/` files first.
 
 To undo it, use `unmark-fault` with the same `--from` and `--until`, or part of that range. Faults the logger caught itself stay. The minutes read as unknown until you run `rescore` from the start of the range, so do that next, then restart the logger. The server needs `api/unmark-fault.php` first.
+
+### Mains hum on the mic's cable
+
+A long, damp or damaged mic cable picks up electrical hum at 50 Hz and its multiples (60 Hz in some countries). It isn't sound, but it raises the measured level and can hide a stop. To see how strong it is and when it has risen:
+
+```sh
+humwatch --config config.json mains --days 30
+```
+
+To subtract it, set `mains.enabled` to true in `config.json`, and `mains.normal_db` to the strength on days when the cable was sound. Do a `rescore --dry-run`, then `rescore`, then restart the logger. Only hum above that normal strength is subtracted, so levels still compare with older ones. The Pi keeps the levels as measured, so you can change your mind: turn it off and run `rescore` again. The page says when a level has been corrected.
+
+**Don't use it if your source makes tones at exact multiples of the mains frequency**, as transformers do. It can't tell those from pickup.
 
 
 ### Changing the hum band

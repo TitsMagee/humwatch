@@ -54,6 +54,16 @@
     "_validated_comment": "Set true only after the detector has been checked against stops you confirmed yourself. Until then every OFF is marked provisional."
   },
 
+  "mains": {
+    "enabled": false,
+    "_enabled_comment": "Subtracts mains hum picked up by the mic lead when it rises above its normal strength. Run 'humwatch mains' first.",
+    "hz": 50,
+    "normal_db": null,
+    "_normal_db_comment": "The pickup's usual strength, from 'humwatch mains'. Take it from days when the mic lead was sound.",
+    "off_level_drop_db": 4.0,
+    "_off_level_drop_comment": "Used in place of detector.off_level_drop_db while this is on: with the hum gone, a stop drops further."
+  },
+
   "health": {
     "floor_db": -100.0,
     "_floor_comment": "A band L90 below this is a mic fault. Set it between the unplugged reading and the quietest real background.",

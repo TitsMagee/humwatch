@@ -19,6 +19,7 @@ DEFAULTS = {
         "reference_days": 7,
         "validated": False,
     },
+    "mains": {"enabled": False, "hz": 50, "normal_db": None, "off_level_drop_db": 4.0},
     "health": {"floor_db": -100.0, "below_baseline_db": 10.0, "clip_fraction": 0.01},
     "wind": {"sub_excess_db": 15.0},
     "clips": {
@@ -120,6 +121,14 @@ def validate(cfg):
     det = cfg["detector"]
     if not 0 <= det["off_fraction"] < det["on_fraction"] <= 1:
         raise ConfigError("detector needs 0 <= off_fraction < on_fraction <= 1")
+    mains = cfg["mains"]
+    if mains["enabled"]:
+        if mains["hz"] not in (50, 60):
+            raise ConfigError("mains.hz must be 50 or 60")
+        if isinstance(mains["normal_db"], bool) or not isinstance(mains["normal_db"], (int, float)):
+            raise ConfigError("mains.enabled needs mains.normal_db: run 'humwatch mains' to measure it")
+        if not isinstance(mains["off_level_drop_db"], (int, float)) or mains["off_level_drop_db"] <= 0:
+            raise ConfigError("mains.off_level_drop_db must be positive")
     clips = cfg["clips"]
     unknown = set(clips["kinds"]) - {"wide", "band", "tone"}
     if unknown:

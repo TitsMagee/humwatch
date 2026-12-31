@@ -54,7 +54,7 @@ class Store:
         with self.db:
             self.db.execute(
                 "INSERT OR REPLACE INTO minutes VALUES (?,?,?,?,?,?)",
-                (row["t"], row["mic_period"], row["l90"], row["sub_l50"], row["groups_present"], row["state"]),
+                (row["t"], row["mic_period"], row.get("l90_measured", row["l90"]), row["sub_l50"], row["groups_present"], row["state"]),
             )
             self.db.execute("INSERT INTO outbox (kind, body) VALUES ('minute', ?)", (json.dumps(row),))
             if spectrum_db is not None:
@@ -129,6 +129,22 @@ class Store:
         times = np.array([row[0] for row in rows])
         matrix = np.stack([np.frombuffer(row[1], dtype=np.int16) for row in rows]) / 100.0
         return times, matrix
+
+    def iter_spectra(self, mic_period, bins, since=0, chunk=1000):
+        """Yield (times, matrix of dB) a chunk at a time, so weeks of them fit in a small Pi's memory.
+
+        Faulty minutes and spectra of another width are left out.
+        """
+        rows = self.db.execute(
+            "SELECT t, centi_db FROM spectra WHERE mic_period=? AND t>=? AND length(centi_db)=? "
+            "AND t NOT IN (SELECT t FROM minutes WHERE state='fault') ORDER BY t",
+            (mic_period, since, 2 * bins),
+        )
+        while part := rows.fetchmany(chunk):
+            yield (
+                np.array([row[0] for row in part]),
+                np.stack([np.frombuffer(row[1], dtype=np.int16) for row in part]) / 100.0,
+            )
 
     # Upload queue --------------------------------------------------------
 

@@ -11,9 +11,10 @@ from . import health
 from .detector import FAULT, OFF, ON, Detector, ReferenceLevel
 from .events import TONE, ClipRecorder, EventDetector
 from .fingerprint import ToneMeter, load_baseline
+from .mains import MainsFilter
 from .minute import MinuteBuilder
 from . import pulse
-from .spectrum import Analyzer
+from .spectrum import Analyzer, to_db
 from .store import Store
 
 logger = logging.getLogger("humwatch")
@@ -52,14 +53,33 @@ class MinuteProcessor:
         self.baseline = baseline
         self.meter = ToneMeter(cfg, freqs, baseline)
         self.detector = Detector(cfg)
+        self.mains = MainsFilter(cfg, freqs) if cfg["mains"]["enabled"] else None
+        if self.mains:
+            # The detector then works on the level without any mains hum, where a stop drops further
+            self.detector.level_drop = self.mains.off_level_drop_db
         self.reference = ReferenceLevel(cfg["detector"]["reference_days"])
         self.calibrated = cfg["calibration"]["spl_offset_db"] is not None
 
-    def seed(self, rows):
-        """Rebuild detector memory from stored minutes after a restart."""
+    def seed(self, rows, clean=None):
+        """Rebuild detector memory from stored minutes after a restart.
+
+        clean gives each minute's level without mains hum, by time. With mains removal on, a
+        minute missing from it has no usable level, as its stored one is on another scale.
+        """
         for t, l90, groups, state in rows:
-            self.reference.add(t, None if state == FAULT else l90)
-            self.detector.update(groups, l90, self.reference.value, fault=state == FAULT)
+            level = (clean or {}).get(t) if self.mains else l90
+            self.reference.add(t, None if state == FAULT else level)
+            self.detector.update(groups, level, self.reference.value, fault=state == FAULT)
+
+    def clean_levels(self, chunks):
+        """Levels without mains hum by minute, from (times, spectra) chunks. None if removal is off."""
+        if not self.mains:
+            return None
+        return {
+            int(t): float(level)
+            for times, spectra in chunks
+            for t, level in zip(times, self.mains.meter.measure_db(spectra)[1])
+        }
 
     def score(self, t, spectrum_db, level, sub_l50, fault=None):
         """The parts of a minute's row that depend on the fingerprint, baseline and detector.
@@ -69,8 +89,16 @@ class MinuteProcessor:
         """
         tones = self.meter.measure(spectrum_db) if spectrum_db is not None else []
         groups = sum(tone["present"] for tone in tones) if spectrum_db is not None else None
-        self.reference.add(t, level)
-        state = self.detector.update(groups, level, self.reference.value, fault=bool(fault))
+        measured, judged = level, level
+        mains_over = mains_cut = None
+        if self.mains and spectrum_db is not None and level is not None:
+            mains, rest = self.mains.meter.measure(10 ** (np.asarray(spectrum_db, dtype=float) / 10))
+            mains_over = self.mains.over_db(mains)
+            level = self.mains.correct(measured, mains)
+            mains_cut = measured - level
+            judged = float(to_db(rest))
+        self.reference.add(t, judged)
+        state = self.detector.update(groups, judged, self.reference.value, fault=bool(fault))
 
         excess = None
         wind = None
@@ -87,6 +115,10 @@ class MinuteProcessor:
             "excess": _round(excess),
             "wind": wind,
             "groups_present": groups,
+            # Corrected for mains hum when that is on. mains_cut is how much was taken off
+            "l90": _round(level),
+            "mains_cut": _round(mains_cut),
+            "mains_over": _round(mains_over),
             "tones": [
                 {
                     **{key: tone[key] for key in ("low", "high", "hz", "db", "present")},
@@ -117,7 +149,11 @@ class MinuteProcessor:
             "provisional": scored["provisional"],
             "fault": fault,
             "calibrated": self.calibrated,
-            "l90": _round(minute.l90),
+            "l90": _round(minute.l90) if scored["l90"] is None else scored["l90"],
+            # As measured. The Pi keeps this one, so a correction can always be redone
+            "l90_measured": _round(minute.l90),
+            "mains_cut": scored["mains_cut"],
+            "mains_over": scored["mains_over"],
             "l50": _round(minute.l50),
             "leq": _round(minute.leq),
             "lmax": _round(minute.lmax),
@@ -161,7 +197,11 @@ class Service:
         self.last_level = None
 
         days = cfg["detector"]["reference_days"]
-        self.processor.seed(self.store.recent_minutes(cfg["mic_period"], time.time() - days * 86400))
+        since = time.time() - days * 86400
+        clean = self.processor.clean_levels(
+            self.store.iter_spectra(cfg["mic_period"], len(self.analyzer.band_freqs), since)
+        )
+        self.processor.seed(self.store.recent_minutes(cfg["mic_period"], since), clean)
 
     def stop(self, *_):
         self.running = False
@@ -200,7 +240,7 @@ class Service:
                 "level": _round(self.last_level),
                 **{key: row[key] for key in (
                     "state", "provisional", "fault", "calibrated", "mic_period", "excess", "l90", "tones",
-                    "hiss_l50", "pulse_hz", "pulse_db", "pulsing",
+                    "hiss_l50", "pulse_hz", "pulse_db", "pulsing", "mains_cut",
                 )},
                 "band_hz": self.cfg["analysis"]["band_hz"],
                 "minute_t": row["t"],
@@ -246,6 +286,9 @@ class Service:
     def _handle_window(self, t, window, new_samples):
         frame = self.analyzer.process(t, window)
         self.last_level = frame.band_db
+        if self.processor.mains:
+            mains, _ = self.processor.mains.meter.measure(frame.band_power)
+            self.last_level = self.processor.mains.correct(frame.band_db, mains)
         self._finish_minutes(self.minutes.add(frame))
         kind = self.events.add(frame)
         self.clips.add_audio(new_samples)

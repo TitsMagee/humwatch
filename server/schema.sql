@@ -28,6 +28,9 @@ CREATE TABLE IF NOT EXISTS minutes (
     pulse_db FLOAT NULL,
     pulsing TINYINT(1) NULL,
     excess FLOAT NULL,
+    -- Mains hum on the mic's lead: how much was taken off l90, and how far it stood above normal
+    mains_cut FLOAT NULL,
+    mains_over FLOAT NULL,
     wind TINYINT(1) NULL,
     groups_present TINYINT UNSIGNED NULL,
     tones TEXT NULL,

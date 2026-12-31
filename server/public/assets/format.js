@@ -286,10 +286,12 @@ function backgroundSource(background, label) {
   return `the reference level taken while ${label} was stopped`;
 }
 
-export function readoutNote(above, label) {
+export const CORRECTED_NOTE = "Electrical hum picked up by the microphone's cable has been subtracted";
+
+export function readoutNote(above, label, corrected = false) {
   const against = above.background ? backgroundSource(above.background, label) : `the reference level taken while ${label} was stopped`;
   return `The hum band's L90 in the latest minute: the level it stays above 90% of the time, so passing sounds hardly count. ` +
-    `It's compared with ${against}.${aboveNote(above.db)} Unweighted, so not dB(A).`;
+    `It's compared with ${against}.${aboveNote(above.db)} Unweighted, so not dB(A).${corrected ? ` ${CORRECTED_NOTE} from this reading.` : ""}`;
 }
 
 export function strongestTone(tones) {
@@ -374,7 +376,8 @@ export function backgroundNote(chart, label) {
     if (!level) return `There's no ${PART_NAMES[part]} background yet.`;
     return `The ${PART_NAMES[part]} background is ${backgroundSource({ ...level, name: PART_NAMES[part] }, label)}.`;
   });
-  return `${notes.join(" ")} Day is 07:00 to 23:00. Levels are the hum band's L90, unweighted, in 15 minute blocks.`;
+  return `${notes.join(" ")} Day is 07:00 to 23:00. Levels are the hum band's L90, unweighted, in 15 minute blocks.` +
+    (chart.corrected ? ` ${CORRECTED_NOTE} from some of them.` : "");
 }
 
 // Reference lines above the background, from BS 4142's benchmarks for industrial sound

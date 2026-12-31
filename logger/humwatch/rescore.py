@@ -28,6 +28,7 @@ def rescore(cfg, store, freqs, baseline, since, until):
     spectra = {int(t): spectrum for t, spectrum in zip(times, matrix)}
 
     processor = MinuteProcessor(cfg, freqs, baseline)
+    # l90 is always the level as measured: the Pi never stores a corrected one
     rows = []
     changes = Counter()
     for t, l90, sub_l50, groups, state in store.minutes_between(period, warm_up, until):

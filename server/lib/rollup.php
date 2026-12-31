@@ -235,7 +235,7 @@ function chart_series(PDO $db, array $current, DateTimeZone $zone): array
     $count = intdiv($end - $start, QUARTER_SECONDS);
 
     $query = $db->prepare(
-        "SELECT t, state, l90 FROM minutes WHERE mic_period = ? AND t >= ? AND t < ? AND state <> 'fault' AND l90 IS NOT NULL"
+        "SELECT t, state, l90, mains_cut FROM minutes WHERE mic_period = ? AND t >= ? AND t < ? AND state <> 'fault' AND l90 IS NOT NULL"
     );
     $query->execute([$current['id'], $start, $end]);
     $blocks = [];
@@ -244,6 +244,7 @@ function chart_series(PDO $db, array $current, DateTimeZone $zone): array
     }
     $levels = array_fill(0, $count, null);
     $on = array_fill(0, $count, null);
+    $corrected = false;
     foreach ($blocks as $index => $rows) {
         if (count($rows) < CHART_MIN_MINUTES) {
             continue;
@@ -251,6 +252,7 @@ function chart_series(PDO $db, array $current, DateTimeZone $zone): array
         $levels[$index] = round(median_of(array_map(fn($row) => (float) $row['l90'], $rows)), 1);
         $running = count(array_filter($rows, fn($row) => $row['state'] === 'on'));
         $on[$index] = 2 * $running >= count($rows) ? 1 : 0;
+        $corrected = $corrected || (float) median_of(array_map(fn($row) => (float) $row['mains_cut'], $rows)) >= MAINS_NOTE_DB;
     }
     return [
         'start' => $start,
@@ -261,6 +263,8 @@ function chart_series(PDO $db, array $current, DateTimeZone $zone): array
         'night_starts' => NIGHT_STARTS,
         'l90' => $levels,
         'on' => $on,
+        // Some of these levels had mains hum on the mic's lead taken out
+        'corrected' => $corrected,
         'background' => backgrounds($db, $current['id'], $zone),
     ];
 }
@@ -335,11 +339,14 @@ function period_summary(PDO $db, array $current, int $now, DateTimeZone $zone): 
         $tones->execute([$record['t'], $record['t'] + QUARTER_SECONDS]);
         // Imported readings have no wind figure, and the page shouldn't imply otherwise
         $wind = $db->prepare('SELECT COUNT(*) FROM minutes WHERE t >= ? AND t < ? AND wind IS NOT NULL');
+        $cut = $db->prepare('SELECT AVG(COALESCE(mains_cut, 0)) FROM minutes WHERE t >= ? AND t < ?');
+        $cut->execute([$record['t'], $record['t'] + QUARTER_SECONDS]);
         $wind->execute([$record['t'], $record['t'] + QUARTER_SECONDS]);
         $record = [
             't' => (int) $record['t'],
             'l90' => (float) $record['l90'],
             'excess' => $record['excess'] === null ? null : (float) $record['excess'],
+            'corrected' => (float) $cut->fetchColumn() >= MAINS_NOTE_DB,
             'wind_checked' => (int) $wind->fetchColumn() > 0,
             'tones' => json_decode((string) $tones->fetchColumn(), true) ?: [],
         ];

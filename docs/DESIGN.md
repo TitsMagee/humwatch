@@ -92,6 +92,17 @@ So every OFF is marked `provisional` until `detector.validated` is set by someon
 
 A dead mic and a stopped source look alike: no tones, low level. At the development site, a rain-damaged mic read about 28 dB below a real stop. So every minute is checked for no audio, digital silence, clipping, a level under `health.floor_db`, or a level far below the stopped baseline. Faulty minutes report `fault`, are never counted as OFF, and clear the detector's memory of the source being off.
 
+## Mains hum
+
+Pickup on the mic's lead is electrical, at exact multiples of the mains frequency. For each multiple in the band, the power within 1.5 Hz is counted as hum, less what the sound 2 to 6 Hz either side would put there. Two levels come from that:
+
+- **The published level** has only the hum above `mains.normal_db` taken off, so it stays on the same scale as the baseline and older readings. It is never raised, and never cut below normal hum
+- **The detector's level** is everything except the hum bins, from the minute's median spectrum. A stop drops this much further, so it uses its own `mains.off_level_drop_db`
+
+The Pi stores the level as measured and works corrections out from the saved spectra, so they can be redone. The server stores the corrected `l90` with `mains_cut` (how much was taken off) and `mains_over` (how far the hum stood above normal). `l50`, `leq` and `lmax` are never corrected.
+
+Checked at the development site on December 2026's readings. At one 5 dB jump in hum, the level changed by 4.3 dB before correction and 0.1 dB after; at others up to about 1 dB was left. With `off_level_drop_db` at 4, all four confirmed stops were caught at least as well as before, with 7 more OFF minutes outside them. At 2 there were about an hour more.
+
 ## Mic periods
 
 Changing the mic, its position, housing or gain makes old levels incomparable. Each row records its `mic_period`, a baseline only applies to the period it came from, and public records only compare within the current period.

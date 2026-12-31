@@ -13,6 +13,8 @@ const EVENT_KINDS = ['wide', 'band', 'tone'];
 // between rollups. It needs to outlast the rollup's interval with room to spare.
 const LIVE_RECENT_SECONDS = 5400;
 const UNMARK_MAX_SECONDS = 31 * 86400;
+// A smaller correction than this isn't worth telling a reader about
+const MAINS_NOTE_DB = 0.5;
 
 function signature_valid(string $secret, string $timestamp, string $signature, string $body, int $now): bool
 {
@@ -92,6 +94,8 @@ function store_minute(PDOStatement $insert, array $row, int $now): bool
         number_or_null($row['pulse_db'] ?? null),
         is_bool($pulsing) ? ($pulsing ? 1 : 0) : null,
         number_or_null($row['excess'] ?? null),
+        number_or_null($row['mains_cut'] ?? null),
+        number_or_null($row['mains_over'] ?? null),
         $wind === null ? null : ($wind === true ? 1 : 0),
         is_int($groups) && $groups >= 0 && $groups <= 255 ? $groups : null,
         json_encode(clean_tones($row['tones'] ?? [])),
@@ -149,14 +153,15 @@ function handle_ingest(PDO $db, array $config, string $body, string $timestamp, 
         $insertMinute = $db->prepare(
             'INSERT INTO minutes (t, mic_period, n_frames, state, provisional, fault, calibrated,
                 l90, l50, leq, lmax, wide_l90, wide_leq, sub_l50, hiss_l50, pulse_hz, pulse_db, pulsing,
-                excess, wind, groups_present, tones)
-             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                excess, mains_cut, mains_over, wind, groups_present, tones)
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
              ON DUPLICATE KEY UPDATE mic_period=VALUES(mic_period), n_frames=VALUES(n_frames),
                 state=VALUES(state), provisional=VALUES(provisional), fault=VALUES(fault),
                 calibrated=VALUES(calibrated), l90=VALUES(l90), l50=VALUES(l50), leq=VALUES(leq),
                 lmax=VALUES(lmax), wide_l90=VALUES(wide_l90), wide_leq=VALUES(wide_leq),
                 sub_l50=VALUES(sub_l50), hiss_l50=VALUES(hiss_l50), pulse_hz=VALUES(pulse_hz),
-                pulse_db=VALUES(pulse_db), pulsing=VALUES(pulsing), excess=VALUES(excess), wind=VALUES(wind),
+                pulse_db=VALUES(pulse_db), pulsing=VALUES(pulsing), excess=VALUES(excess),
+                mains_cut=VALUES(mains_cut), mains_over=VALUES(mains_over), wind=VALUES(wind),
                 groups_present=VALUES(groups_present), tones=VALUES(tones)'
         );
         $insertEvent = $db->prepare(
@@ -207,9 +212,10 @@ function redo_rollup_from(PDO $db, int $earliest): void
         ->execute([(string) $from]);
 }
 
-// Minutes judged again on the logger with newer tone groups or baseline. Only the scoring
-// changes: the measured levels stay as they were sent. Minutes the server doesn't hold, and
-// faults, are left alone. The next rollup rebuilds runs and blocks from the earliest one.
+// Minutes judged again on the logger with newer settings. Their scoring changes, and their
+// L90 if mains hum is being taken out of it; the other levels stay as they were sent.
+// Minutes the server doesn't hold, and faults, are left alone. The next rollup rebuilds runs
+// and blocks from the earliest one.
 function handle_rescore(PDO $db, array $config, string $body, string $timestamp, string $signature, int $now): array
 {
     if (strlen($body) > INGEST_MAX_BYTES) {
@@ -224,7 +230,8 @@ function handle_rescore(PDO $db, array $config, string $body, string $timestamp,
     }
 
     $update = $db->prepare(
-        "UPDATE minutes SET state = ?, provisional = ?, excess = ?, wind = ?, groups_present = ?, tones = ?
+        "UPDATE minutes SET state = ?, provisional = ?, excess = ?, l90 = COALESCE(?, l90), mains_cut = ?, mains_over = ?,
+            wind = ?, groups_present = ?, tones = ?
          WHERE t = ? AND mic_period = ? AND state <> 'fault'"
     );
     $find = $db->prepare("SELECT 1 FROM minutes WHERE t = ? AND mic_period = ? AND state <> 'fault'");
@@ -256,6 +263,9 @@ function handle_rescore(PDO $db, array $config, string $body, string $timestamp,
                 $row['state'],
                 ($row['provisional'] ?? false) === true ? 1 : 0,
                 number_or_null($row['excess'] ?? null),
+                number_or_null($row['l90'] ?? null),
+                number_or_null($row['mains_cut'] ?? null),
+                number_or_null($row['mains_over'] ?? null),
                 $wind === null ? null : ($wind ? 1 : 0),
                 $groups,
                 json_encode(clean_tones($row['tones'] ?? [])),
@@ -385,6 +395,8 @@ function clean_live(array $live, int $now): array
         'level' => number_or_null($live['level'] ?? null),
         'l90' => number_or_null($live['l90'] ?? null),
         'excess' => number_or_null($live['excess'] ?? null),
+        // Whether mains hum on the mic's lead was taken out of these levels
+        'corrected' => (number_or_null($live['mains_cut'] ?? null) ?? 0.0) >= MAINS_NOTE_DB,
         'tones' => clean_tones($live['tones'] ?? []),
         'hiss' => clean_hiss($live),
         'band_hz' => clean_band($live['band_hz'] ?? null),

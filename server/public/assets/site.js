@@ -4,7 +4,7 @@ import {
   aboveByPart, averageExcess, backgroundNote, capitalise, chartPoints, currentRun, dateOnly, dateTime, duration, figures,
   hasBackground, hasReadings, isNight, liveAbove, longestRun, loudestExcess, readoutLabel, readoutNote, readoutValue, REFERENCE_LEVELS,
   penaltyNote, ratedLevel, REFERENCE_NOTE, runClock, TONE_PENALTIES,
-  runningShare, signedDb, status, strongestTone, withRecent, hissNote,
+  CORRECTED_NOTE, runningShare, signedDb, status, strongestTone, withRecent, hissNote,
 } from "./format.js";
 
 const LIVE_REFRESH_MS = 10000;
@@ -87,7 +87,7 @@ function renderReadout(above, current) {
   if (!above) return;
   $("readout-value").textContent = readoutValue(above.db);
   $("readout-label").textContent = readoutLabel(above);
-  $("tip-readout").textContent = readoutNote(above, site.source_label);
+  $("tip-readout").textContent = readoutNote(above, site.source_label, live.corrected === true);
   const tone = current.kind === "on" ? strongestTone(live.tones) : null;
   $("readout-tone").hidden = !tone;
   if (tone) {
@@ -911,7 +911,7 @@ function renderHistory() {
         ? `${record.excess.toFixed(1)} dB above the background`
         : "About the same as the background";
     $("loudest-when").textContent =
-      `The loudest 15 minutes logged with ${past ? "the earlier" : "this"} microphone, on ${dateTime(record.t)}, with ${site.source_label} running throughout${record.wind_checked === false ? "" : " and no wind flagged"}. This is the steady level, so passing sounds don't count.${record.wind_checked === false ? " Wind wasn't measured for this reading." : ""}`;
+      `The loudest 15 minutes logged with ${past ? "the earlier" : "this"} microphone, on ${dateTime(record.t)}, with ${site.source_label} running throughout${record.wind_checked === false ? "" : " and no wind flagged"}. This is the steady level, so passing sounds don't count.${record.wind_checked === false ? " Wind wasn't measured for this reading." : ""}${record.corrected ? ` ${CORRECTED_NOTE} from it.` : ""}`;
     $("play-record").hidden = !playable;
   }
   $("record-section").hidden = !record && $("small-print").hidden;

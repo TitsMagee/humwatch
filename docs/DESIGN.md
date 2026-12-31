@@ -103,6 +103,8 @@ The Pi stores the level as measured and works corrections out from the saved spe
 
 Checked at the development site on December 2026's readings. At one 5 dB jump in hum, the level changed by 4.3 dB before correction and 0.1 dB after; at others up to about 1 dB was left. With `off_level_drop_db` at 4, all four confirmed stops were caught at least as well as before, with 7 more OFF minutes outside them. At 2 there were about an hour more.
 
+`lib/mic.php` warns when the 15-minute median of `mains_over` reaches `mic_alert_db`, or when the mic gives no usable reading for 2 minutes. Raised hum doesn't prove a wet connection: a nearby appliance or cable can cause it too.
+
 ## Mic periods
 
 Changing the mic, its position, housing or gain makes old levels incomparable. Each row records its `mic_period`, a baseline only applies to the period it came from, and public records only compare within the current period.

@@ -5,6 +5,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/ingest.php';
 require_once __DIR__ . '/rollup.php';
+require_once __DIR__ . '/mic.php';
 
 function humwatch_config(): array
 {

@@ -80,6 +80,34 @@ label { display: block; margin-top: .5rem; }
   <input type="hidden" name="action" value="logout">
   <button>Log out</button>
 </form>
+<?php
+$alertDb = mic_alert_db($config);
+$mic = mic_health($db, time() - 30 * 86400, $alertDb);
+$zone = site_zone((string) ($config['timezone'] ?? 'UTC'));
+$clock = fn(int $t): string => (new DateTimeImmutable('@' . $t))->setTimezone($zone)->format('D j M, H:i');
+?>
+<section aria-labelledby="mic-heading">
+  <h2 id="mic-heading">Microphone</h2>
+  <?php if ($mic['last'] === null): ?>
+  <p>Mains hum on the microphone's lead isn't being measured yet.</p>
+  <?php else: ?>
+  <p>Mains hum on the microphone's lead was <?= h(sprintf('%+.1f', $mic['last'])) ?> dB against normal at <?= h($clock($mic['last_t'])) ?>. A warning starts at <?= h(sprintf('%+.1f', $alertDb)) ?> dB.</p>
+  <?php endif; ?>
+  <?php if (!$mic['hum'] && !$mic['dropouts']): ?>
+  <p>No raised hum or dropouts recorded in the last 30 days.</p>
+  <?php else: ?>
+  <p>Last 30 days, newest first. If these follow wet weather, suspect water in a connection.</p>
+  <ul>
+    <?php foreach (array_reverse($mic['hum']) as $spell): ?>
+    <li>Hum raised: <?= h($clock($spell['start'])) ?> to <?= $spell['open'] ? 'now' : h($clock($spell['end'])) ?>, up to <?= h(sprintf('%+.1f', $spell['peak'])) ?> dB</li>
+    <?php endforeach; ?>
+    <?php foreach (array_reverse($mic['dropouts']) as $spell): ?>
+    <li>Dropped out: <?= h($clock($spell['start'])) ?>, <?= (int) $spell['minutes'] ?> minutes</li>
+    <?php endforeach; ?>
+  </ul>
+  <?php endif; ?>
+</section>
+<h2>Sounds to review</h2>
 <?php $events = pending_events($db); ?>
 <?php if (!$events): ?><p>Nothing waiting for review.</p><?php endif; ?>
 <?php foreach ($events as $event): ?>

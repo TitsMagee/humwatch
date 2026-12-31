@@ -385,5 +385,55 @@ send($db, $config, ['live' => ['t' => $now, 'state' => 'on', 'tones' => [], 'mai
 $live = json_decode((string) file_get_contents($temp . '/data/live.json'), true);
 check('a tiny correction goes unmentioned', $live['corrected'] === false);
 
+// Watching the mic
+$hum = fn(int $from, int $to, float $over) => array_map(fn($i) => [$i * 60, $over], range($from, $to - 1));
+check('steady hum is no warning', hum_spells($hum(0, 200, 1.0)) === []);
+check('a short burst is no warning', hum_spells(array_merge($hum(0, 60, 0.0), $hum(60, 66, 9.0), $hum(66, 120, 0.0))) === []);
+$spells = hum_spells(array_merge($hum(0, 60, 0.0), $hum(60, 120, 5.0), $hum(120, 180, 0.0)));
+check('raised hum is one spell from when it rose', count($spells) === 1 && $spells[0]['start'] === 3600 && !$spells[0]['open']
+    && $spells[0]['peak'] === 5.0 && abs($spells[0]['end'] - 7200) <= 600);
+$spells = hum_spells(array_merge($hum(0, 60, 3.0), $hum(60, 120, 2.0), $hum(120, 180, 3.0)));
+check('hovering near the limit stays one spell', count($spells) === 1 && $spells[0]['open']);
+$spells = hum_spells(array_merge($hum(0, 60, 5.0), $hum(600, 660, 5.0)));
+check('a long gap splits a spell', count($spells) === 2 && !$spells[0]['open'] && $spells[1]['start'] === 36000);
+check('one faulty minute is no dropout', dropout_spells([60, 6000]) === []);
+check('dropouts are counted', dropout_spells([60, 120, 6000, 6060, 6180]) === [
+    ['start' => 60, 'end' => 120, 'minutes' => 2], ['start' => 6000, 'end' => 6180, 'minutes' => 3],
+]);
+
+reset_tables($db);
+$mails = [];
+$works = true;
+$mail = function (string $to, string $subject, string $text) use (&$mails, &$works): bool {
+    $mails[] = [$to, $subject, $text];
+    return $works;
+};
+$hums = fn(int $from, int $to, float $over) => array_map(fn($i) => minute_row($now + $i * 60, 'on', ['mains_over' => $over]), range($from, $to - 1));
+$emailing = ['alert_email' => 'me@example.org'] + $config;
+send($db, $config, ['minutes' => $hums(-90, -30, 0.0)], $now);
+check('normal hum sends nothing', send_mic_warnings($db, $emailing, $now - 1800, $mail) === [] && $mails === []);
+send($db, $config, ['minutes' => $hums(-30, 0, 5.0)], $now);
+check('no address, no email', send_mic_warnings($db, $config, $now, $mail) === [] && $mails === []);
+$works = false;
+check('a failed email is not counted as sent', send_mic_warnings($db, $emailing, $now, $mail) === [] && count($mails) === 1);
+$works = true;
+check('raised hum is emailed', send_mic_warnings($db, $emailing, $now, $mail) === ['hum'] && $mails[1][0] === 'me@example.org'
+    && str_contains($mails[1][2], '5.0 dB'));
+check('and only once', send_mic_warnings($db, $emailing, $now + 300, $mail) === []);
+send($db, $config, ['minutes' => $hums(0, 60, 5.0)], $now + 3600);
+check('a spell still going is not emailed again', send_mic_warnings($db, $emailing, $now + 8 * 3600, $mail) === []);
+$dead = fn(int $from, int $to) => array_map(fn($i) => minute_row($now + $i * 60, 'fault', ['fault' => 'below_floor', 'l90' => -70.0]), range($from, $to - 1));
+send($db, $config, ['minutes' => $dead(60, 63)], $now + 3800);
+check('a dropout is emailed', send_mic_warnings($db, $emailing, $now + 3800, $mail) === ['dropout'] && str_contains(end($mails)[2], '3 minutes'));
+send($db, $config, ['minutes' => $dead(63, 200)], $now + 12000);
+check('the same dropout is not emailed again', send_mic_warnings($db, $emailing, $now + 12000, $mail) === []);
+$db->exec("UPDATE minutes SET fault = 'marked' WHERE state = 'fault'");
+check('faults marked by hand are not dropouts', mic_health($db, $now - 86400)['dropouts'] === []);
+reset_tables($db);
+send($db, $config, ['minutes' => array_merge($hums(-600, -500, 5.0), $dead(-400, -390))], $now);
+check('old minutes sent late stay quiet', send_mic_warnings($db, $emailing, $now, $mail) === []);
+$health = mic_health($db, $now - 86400);
+check('but the review page lists them', count($health['hum']) === 1 && count($health['dropouts']) === 1 && $health['last'] === 5.0);
+
 echo $failures === 0 ? "All passed\n" : "$failures failed\n";
 exit($failures === 0 ? 0 : 1);

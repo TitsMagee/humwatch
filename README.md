@@ -110,6 +110,7 @@ To subtract it, set `mains.enabled` to true in `config.json`, and `mains.normal_
 
 **Don't use it if your source makes tones at exact multiples of the mains frequency**, as transformers do. It can't tell those from pickup.
 
+It also can't rescue a mic that drops out. The review page lists raised hum and dropouts from the last 30 days, and `alert_email` in `config.php` sends a warning when either starts. If they follow wet weather, check the cable's connections.
 
 ### Changing the hum band
 

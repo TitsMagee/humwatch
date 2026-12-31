@@ -478,6 +478,7 @@ function run_rollup(PDO $db, array $config, int $now): array
     $history = build_history($db, $now, (string) ($config['timezone'] ?? date_default_timezone_get()));
     write_public_json($config['public_data_dir'], 'history.json', $history);
     delete_old_clips($db, $config, $now);
+    send_mic_warnings($db, $config, $now);
     $db->prepare('DELETE FROM login_attempts WHERE t < ?')->execute([$now - 86400]);
     return $history;
 }

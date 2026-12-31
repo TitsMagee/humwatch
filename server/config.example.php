@@ -24,6 +24,11 @@ return [
     // Short gaps (a Pi restart, a dropped upload) don't count as interruptions.
     'max_gap_minutes' => 5,
 
+    // Warn when mains hum on the mic's lead stays this many dB above normal.
+    'mic_alert_db' => 2.5,
+    // Where to email that, and mic dropouts. Empty sends nothing: the review page still lists them.
+    'alert_email' => '',
+
     // Labels offered on the review page.
     'event_labels' => ['site_machinery', 'lorry', 'motor', 'plane', 'road_traffic', 'weather', 'people', 'other'],
 ];
